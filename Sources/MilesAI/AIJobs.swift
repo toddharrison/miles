@@ -69,6 +69,8 @@ public struct AITagJobHandler: JobHandler {
                 succeeded = true
             } catch is CancellationError {
                 throw CancellationError()
+            } catch is TagProviderRefusal {
+                succeeded = true    // a refusal is an answer: nothing to suggest, and asking again gives the same one
             } catch {
                 failures.append("\(provider.info.id): \(error.localizedDescription)")
             }

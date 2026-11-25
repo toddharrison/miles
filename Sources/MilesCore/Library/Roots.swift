@@ -23,6 +23,17 @@ public struct RootRecord: Equatable, Identifiable, Sendable {
 }
 
 extension Library {
+    /// Folders that hold Miles' own data rather than the user's files: this library's folder (database,
+    /// thumbnails, backups, lock) and the boot volume's holdback of originals. They are never indexed, even
+    /// inside a root, and a root can never be one of them. A drive's holdback is skipped by name (`Exclusions`).
+    var ownFolders: [String] { [directory, HoldbackLocator.bootVolumeBase()] }
+
+    /// True if `path` is one of Miles' own folders or inside one. Paths are compared in canonical form.
+    func isInsideOwnFolder(_ path: String) -> Bool {
+        let path = normalizedEventPath(path)
+        return ownFolders.map(normalizedEventPath).contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
     /// Registers a directory as an unmanaged root (ADR 0001). Refuses a root that overlaps, is nested
     /// in, or contains any existing root, in this library or in any other registered library
     /// (ADR 0012). If another library cannot be read, the root is refused rather than risk an overlap.
@@ -32,6 +43,8 @@ extension Library {
         guard let meta = try? fs.metadata(at: path), meta.isDirectory else { throw LibraryError.invalidRoot(path) }
         // A root may contain an app-owned library (it is skipped) but never be one or sit inside one (ADR 0004).
         guard !Exclusions.isInsideAppOwnedPackage(path) else { throw LibraryError.appOwnedLibrary(path) }
+        // A root may contain the library folder (the scanner skips it) but never be it or sit inside it.
+        guard !isInsideOwnFolder(path) else { throw LibraryError.insideMilesData(path) }
         guard let candidate = VolumeLocation.make(path: path, fileSystem: fs) else {
             throw LibraryError.locationUnavailable(path)
         }
@@ -130,11 +143,17 @@ public struct IndexedFile: Equatable, Identifiable, Sendable {
 
 extension Library {
     /// Indexed files, ordered by root then path. Missing files are left out unless asked for.
-    public func files(rootID: Int64? = nil, includeMissing: Bool = false, folders: FolderFilter = FolderFilter(), limit: Int? = nil) throws -> [IndexedFile] {
+    public func files(rootID: Int64? = nil, includeMissing: Bool = false, folders: FolderFilter = FolderFilter(), underFolder: String? = nil, limit: Int? = nil) throws -> [IndexedFile] {
         try database.read { db in
             var sql = "SELECT id, rootID, relativePath, size, modified, kind, icloudStatus, missingSince FROM file WHERE 1=1"
             var args: [DatabaseValueConvertible] = []
             if let rootID { sql += " AND rootID = ?"; args.append(rootID) }
+            // Files in this folder and below, by exact prefix (no LIKE, so `%` and `_` in names are safe).
+            if let folder = underFolder, !folder.isEmpty {
+                let prefix = folder + "/"
+                sql += " AND substr(relativePath, 1, ?) = ?"
+                args += [prefix.unicodeScalars.count, prefix] as [DatabaseValueConvertible]
+            }
             if !includeMissing { sql += " AND missingSince IS NULL" }
             if let clause = folders.sqlClause() { sql += " AND " + clause.sql; args += clause.arguments }
             sql += " ORDER BY rootID, relativePath"

@@ -1,6 +1,6 @@
 # 0015. AI layers, near-duplicate fingerprints and natural-language search
 
-- Status: accepted
+- Status: accepted, amended by [0020](0020-trash-from-duplicate-compare-and-errors.md) (near groups may be acted on by the user through a previewed trash plan)
 - Date: 2026-11-06
 - Amends: [0003](0003-ai-provider-abstraction.md) (the system model accepts images), [0007](0007-duplicate-detection-and-resolution.md) (algorithm and threshold), [0010](0010-tagging-sources.md) (layer numbers, namespaces, thresholds)
 

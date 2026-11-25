@@ -152,9 +152,12 @@ final class FakeFileSystem: FileSystem, @unchecked Sendable {
         }
     }
 
+    /// Reading a placeholder's content makes the real disk download it, so the fake records it as a download:
+    /// any test that asserts `downloads.isEmpty` also catches code that reads a file it should have skipped.
     func readFile(at path: String) throws -> Data {
         try lock.withLock {
             guard let node = nodes[path], let data = node.data else { throw FileSystemError.notFound(path) }
+            if node.meta.isDataless { downloaded.append(path) }
             return data
         }
     }

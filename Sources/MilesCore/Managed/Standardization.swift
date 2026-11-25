@@ -48,12 +48,20 @@ public struct HoldbackLocator: Sendable {
     public var directory: @Sendable (VolumeInfo) -> String
     public init(_ directory: @escaping @Sendable (VolumeInfo) -> String) { self.directory = directory }
 
+    /// The folder name of a drive's holdback, at the top of the volume. The scanner skips it by name.
+    public static let driveFolderName = ".miles-holdback"
+
+    /// Where every library's originals wait on the boot volume. The scanner never indexes it (`Library.ownFolders`).
+    public static func bootVolumeBase(home: String = NSHomeDirectory()) -> String {
+        "\(home)/Library/Application Support/Miles/Holdback"
+    }
+
     /// `<mount>/.miles-holdback/<library>` on a drive; under Application Support for the boot volume.
     public static func standard(libraryID: UUID, home: String = NSHomeDirectory()) -> HoldbackLocator {
         HoldbackLocator { volume in
             volume.mountPoint == "/"
-                ? "\(home)/Library/Application Support/Miles/Holdback/\(libraryID.uuidString)"
-                : "\(volume.mountPoint)/.miles-holdback/\(libraryID.uuidString)"
+                ? "\(bootVolumeBase(home: home))/\(libraryID.uuidString)"
+                : "\(volume.mountPoint)/\(driveFolderName)/\(libraryID.uuidString)"
         }
     }
 }
@@ -243,6 +251,14 @@ extension Library {
             throw OperationError.refused("the re-encoded \(file.path) no longer meets the rule; preview it again")
         }
 
+        try replaceKeepingOriginal(file, with: out, volume: volume, batch: batch, holdback: holdback, holdbackUntil: holdbackUntil, fileSystem: fs, now: now)
+    }
+
+    /// Swaps new content into a file and keeps the original in the holdback, journaled first (ADR 0006, 0018).
+    /// The file row keeps its identity, so tags stay. Used by every operation that rewrites a file's content.
+    @discardableResult
+    func replaceKeepingOriginal(_ file: VerifiedFile, with out: Data, volume: VolumeInfo, batch: String, holdback: HoldbackLocator,
+                                holdbackUntil: Date, fileSystem fs: FileSystem, now: Date) throws -> Int64 {
         let directory = holdback.directory(volume) + "/" + batch
         let name = (file.path as NSString).lastPathComponent
         let held = "\(directory)/\(file.id)-\(name)", temp = "\(directory)/\(file.id).new"
@@ -269,6 +285,7 @@ extension Library {
             try db.execute(sql: "INSERT INTO file_link (derivedFileID, originalHash, originalSize, kind, operationID, createdAt) VALUES (?, ?, ?, 'resize', ?, ?)",
                            arguments: [file.id, file.hash, file.size, opID, now])
         }
+        return opID
     }
 
     /// Updates a file row after its content was swapped: metadata from the disk, hashes known from the swap.
@@ -280,6 +297,7 @@ extension Library {
         try database.write { db in
             try db.execute(sql: "UPDATE file SET partialHash = ?, fullHash = ? WHERE id = ?", arguments: [partial, fullHash, fileID])
         }
+        try invalidateThumbnails(fileID: fileID)   // the picture changed, so the cached thumbnail is stale
     }
 
     // MARK: Links

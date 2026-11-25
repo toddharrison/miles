@@ -29,6 +29,26 @@ public protocol ImageTranscoder: Sendable {
     /// Re-encodes in the same format. Scales down so the long edge is at most `maxLongEdge` (never up),
     /// keeps orientation, EXIF and the colour profile, and drops GPS data only if `stripLocation`.
     func encode(_ data: Data, maxLongEdge: Int?, quality: Double, stripLocation: Bool) throws -> Data
+    /// Turns the picture by quarter turns clockwise (negative for counter-clockwise) without re-encoding the pixels,
+    /// by setting the orientation the file records (ADR 0018). Throws `unsupported` for what cannot be done losslessly.
+    func rotated(_ data: Data, quarterTurnsClockwise turns: Int) throws -> Data
+}
+
+extension ImageTranscoder {
+    public func rotated(_ data: Data, quarterTurnsClockwise turns: Int) throws -> Data { throw TranscodeError.unsupported }
+}
+
+/// EXIF orientation values 1...8, and how a turn of the displayed picture changes them.
+public enum ImageOrientation {
+    /// The orientation after turning the displayed picture `turns` quarter turns clockwise.
+    public static func rotated(_ orientation: Int, quarterTurnsClockwise turns: Int) -> Int {
+        let clockwise = [1: 6, 2: 7, 3: 8, 4: 5, 5: 2, 6: 3, 7: 4, 8: 1]
+        let counter = Dictionary(uniqueKeysWithValues: clockwise.map { ($1, $0) })
+        var value = (1...8).contains(orientation) ? orientation : 1
+        let n = ((turns % 4) + 4) % 4
+        for _ in 0..<(n == 3 ? 1 : n) { value = (n == 3 ? counter : clockwise)[value] ?? value }
+        return value
+    }
 }
 
 public enum TranscodeError: Error, Equatable, LocalizedError, Sendable {
@@ -70,6 +90,29 @@ public struct ImageIOTranscoder: ImageTranscoder {
         // From the source, so orientation, EXIF and the colour profile travel with the pixels.
         CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw TranscodeError.encodingFailed }
+        return out as Data
+    }
+
+    public func rotated(_ data: Data, quarterTurnsClockwise turns: Int) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
+              let info = inspect(data) else { throw TranscodeError.unreadable }
+        guard !info.isRaw, let type = CGImageSourceGetType(source) else { throw TranscodeError.unsupported }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let current = (props[kCGImagePropertyOrientation] as? Int) ?? 1
+        let target = ImageOrientation.rotated(current, quarterTurnsClockwise: turns)
+        guard target != current else { return data }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, type, 1, nil) else { throw TranscodeError.unsupported }
+        // Copies the encoded image as it is and changes only the recorded orientation, so there is no quality loss.
+        let options: [CFString: Any] = [kCGImageDestinationOrientation: target, kCGImageDestinationMergeMetadata: true]
+        var error: Unmanaged<CFError>?
+        guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &error) else { throw TranscodeError.unsupported }
+        // Checked, not assumed: the copy must read back with the orientation asked for and the same pixels.
+        guard let check = CGImageSourceCreateWithData(out as CFData, nil),
+              let after = CGImageSourceCopyPropertiesAtIndex(check, 0, nil) as? [CFString: Any],
+              (after[kCGImagePropertyOrientation] as? Int) == target,
+              after[kCGImagePropertyPixelWidth] as? Int == info.width, after[kCGImagePropertyPixelHeight] as? Int == info.height
+        else { throw TranscodeError.unsupported }
         return out as Data
     }
 }

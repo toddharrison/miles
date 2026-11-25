@@ -14,6 +14,8 @@ public enum LibraryError: Error, Equatable, Sendable {
     case invalidRoot(String)
     /// The path is, or is inside, a package owned by another app (a Photos library and the like).
     case appOwnedLibrary(String)
+    /// The path is, or is inside, a folder of Miles' own data (the library folder or the holdback).
+    case insideMilesData(String)
     case overlappingRoot(candidate: String, existing: String, inLibrary: String?)
     /// Another library's roots could not be read, so overlap cannot be ruled out.
     case otherLibraryUnavailable(name: String)
@@ -33,6 +35,7 @@ extension LibraryError: LocalizedError {
         case .newerSchema(let f, let s): "This library uses schema version \(f), but this copy of Miles supports up to \(s). Update Miles."
         case .invalidRoot(let p): "\(p) cannot be used as a root."
         case .appOwnedLibrary(let p): "\(p) is, or is inside, a library owned by another app (such as Photos). Miles never indexes those."
+        case .insideMilesData(let p): "\(p) is, or is inside, a folder of Miles' own data (its library or holdback), not your files. It cannot be a root."
         case .overlappingRoot(let c, let e, let lib): "\(c) overlaps the existing root \(e)\(lib.map { " in library \($0)" } ?? "")."
         case .otherLibraryUnavailable(let n): "Library \(n) is not available, so Miles cannot confirm the new root does not overlap its roots."
         case .unknownLibrary: "That library is not in the registry."

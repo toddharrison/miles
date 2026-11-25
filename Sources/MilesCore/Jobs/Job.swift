@@ -50,7 +50,7 @@ public struct JobCounts: Equatable, Sendable {
 extension Library {
     public static let maxJobAttempts = 3
 
-    private static func job(_ row: Row) -> Job {
+    static func job(_ row: Row) -> Job {
         Job(id: row["id"], kind: JobKind(rawValue: row["kind"]), fileID: row["fileID"],
             state: JobState(rawValue: row["state"]) ?? .failed, attempts: row["attempts"],
             provider: row["provider"], model: row["model"], error: row["error"], notBefore: row["notBefore"])
@@ -180,6 +180,59 @@ extension Library {
         try database.write { db in
             try db.execute(sql: "DELETE FROM job WHERE state = 'failed'")
             return db.changesCount
+        }
+    }
+}
+
+/// A failed job with the file it was for, for the errors list.
+public struct FailedJob: Equatable, Identifiable, Sendable {
+    public var job: Job
+    public var rootID: Int64?
+    public var relativePath: String?
+    public var fileMissing: Bool
+    public var id: Int64 { job.id }
+}
+
+extension Library {
+    /// Failed jobs with their files, grouped by error text (most common first), then by path. At most `limit` rows.
+    public func failedJobDetails(limit: Int = 5000) throws -> [FailedJob] {
+        try database.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT j.*, f.rootID AS rootID, f.relativePath AS relativePath, f.missingSince IS NOT NULL AS fileMissing
+                FROM job j LEFT JOIN file f ON f.id = j.fileID
+                WHERE j.state = 'failed'
+                ORDER BY (SELECT COUNT(*) FROM job k WHERE k.state = 'failed' AND k.error IS j.error) DESC, j.error, f.relativePath, j.id
+                LIMIT ?
+                """, arguments: [limit]).map {
+                FailedJob(job: Self.job($0), rootID: $0["rootID"], relativePath: $0["relativePath"], fileMissing: $0["fileMissing"] ?? false)
+            }
+        }
+    }
+
+    /// Gives the named failed jobs another round of attempts. Returns how many.
+    @discardableResult
+    public func retryFailedJobs(ids: [Int64], now: Date = Date()) throws -> Int {
+        try database.write { db in
+            var n = 0
+            for id in ids {
+                try db.execute(sql: "UPDATE job SET state = 'queued', attempts = 0, notBefore = NULL, updatedAt = ? WHERE id = ? AND state = 'failed'",
+                               arguments: [now, id])
+                n += db.changesCount
+            }
+            return n
+        }
+    }
+
+    /// Drops the named failed jobs. A layer that is still due is queued again by the next scan.
+    @discardableResult
+    public func clearFailedJobs(ids: [Int64]) throws -> Int {
+        try database.write { db in
+            var n = 0
+            for id in ids {
+                try db.execute(sql: "DELETE FROM job WHERE id = ? AND state = 'failed'", arguments: [id])
+                n += db.changesCount
+            }
+            return n
         }
     }
 }

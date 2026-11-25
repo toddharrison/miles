@@ -53,9 +53,13 @@ enum CLI {
       ops list [--batch <id>] | ops undo [<batch>|latest]   the journal of changes Miles made to files, and undoing them
       standardize <root-id> [--apply]         preview re-encoding a managed root's images to its rule (old and new size, dimensions,
                                               quality); --apply does it. Originals wait in the holdback and 'ops undo' restores them
+      rotate <file-id>... (--left|--right|--180) [--apply]   turn images on disk (orientation only, no re-encoding), any root; preview first.
+                                              The original waits in the holdback and 'ops undo' restores it
       mv <file-id> <path-in-root> [--root <id>] [--apply] | rename <file-id> <new-name> [--apply]   managed roots only; preview first
       holdback list | holdback release [--batch <id>] [--op <id>] | holdback expire   originals waiting after standardization; release
                                               sends them to the Trash early (ends 'ops undo' for them), expire does so for those past retention
+      faces eval <folder> [--limit <images>] [--threshold <d>] [--export <dir>]   evaluation gate for face recognition (ADR 0019): find and group
+                                              faces in a folder and report; stores nothing and changes no photo. --export writes crops per cluster
       ai status                               the AI providers, whether each can run now, per-root AI settings and the review backlog
       root ai <id> [--auto-accept <0-1>|off] [--llm image,text|off]   per root: accept suggestions at or above a confidence; turn layer 4 (LLM) on for file kinds
       review list [--root <id>] [--min-confidence <0-1>] [--limit <n>]   AI suggestions waiting for you, most confident first
@@ -105,10 +109,13 @@ enum CLI {
         case "library":
             try libraryCommand(&args, fs: fs, registry: registry)
 
+        case "faces":
+            try facesCommand(&args)
+
         case "restore":
             try restoreCommand(&args, option: libraryOption, fs: fs, registry: registry, takeOver: takeOver)
 
-        case "root", "scan", "list", "query", "tag", "search", "thumbs", "backup", "rule", "jobs", "dup", "ops", "standardize", "mv", "rename", "holdback", "ai", "review", "ask":
+        case "root", "scan", "list", "query", "tag", "search", "thumbs", "backup", "rule", "jobs", "dup", "ops", "standardize", "mv", "rename", "rotate", "holdback", "ai", "review", "ask":
             let library = try openLibrary(libraryOption, fs: fs, registry: registry, takeOver: takeOver)
             defer { try? library.close() }
             // A crash or quit part-way through a file operation is settled from the disk before anything else runs.
@@ -127,6 +134,7 @@ enum CLI {
             case "dup": try dupCommand(&args, library: library, fs: fs)
             case "ops": try opsCommand(&args, library: library, fs: fs)
             case "standardize": try standardizeCommand(&args, library: library, fs: fs)
+            case "rotate": try rotateCommand(&args, library: library, fs: fs)
             case "mv", "rename": try moveCommand(command, &args, library: library, fs: fs)
             case "holdback": try holdbackCommand(&args, library: library, fs: fs)
             case "ai": try aiCommand(&args, library: library)

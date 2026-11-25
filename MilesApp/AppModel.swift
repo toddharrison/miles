@@ -30,6 +30,9 @@ final class AppModel {
     /// AI suggestions waiting for the user (ADR 0010).
     private(set) var suggestionCount = 0
     private(set) var suggestions: [Suggestion] = []
+    var reviewSort = ReviewSort.confidence { didSet { if oldValue != reviewSort { reloadSuggestions() } } }
+    /// Namespaces that have pending suggestions, for the review sort menu.
+    private(set) var suggestionNamespaces: [String] = []
     /// What the on-device model wrote for the last plain-language search, shown for the user to check before it runs (ADR 0015).
     var translation: QueryTranslation?
     private(set) var translating = false
@@ -51,7 +54,11 @@ final class AppModel {
     private(set) var folderFilter = FolderFilter()
     var folderSummary: FolderFilter.Summary { folderFilter.summary(of: folderTree) }
 
-    var selectedRootID: Int64? { didSet { if oldValue != selectedRootID { refresh() } } }
+    /// A folder inside the selected root whose files (and those below it) the grid shows. Nil shows the whole root.
+    private(set) var selectedFolderPath: String?
+
+    var selectedRootID: Int64? { didSet { if oldValue != selectedRootID { if !keepFolder { selectedFolderPath = nil }; refresh() } } }
+    private var keepFolder = false
     var query = "" {
         didSet {
             if let saved = activeSaved, saved.query != query { activeSaved = nil }
@@ -68,7 +75,11 @@ final class AppModel {
 
     // Selection, tags and the tag browser
     var selectedFileIDs: Set<Int64> = [] {
-        didSet { if oldValue != selectedFileIDs { loadSelectionTags() } }
+        didSet {
+            guard oldValue != selectedFileIDs else { return }
+            loadSelectionTags()
+            if quickLook.isShowing { showQuickLookSelection() }  // the open preview follows the selection
+        }
     }
     private(set) var selectionTags: [SelectionTag] = []
     /// False when too many files are selected to list their tags one by one.
@@ -79,6 +90,8 @@ final class AppModel {
 
     // Background work
     private(set) var waitingJobs: [JobGroup: Int] = [:]
+    /// Background jobs that gave up, for the status bar's errors button.
+    private(set) var failedJobCount = 0
     /// The most jobs waiting at once since the queue was last empty. Finished jobs are deleted, so this is the
     /// denominator for the queue's progress bar.
     private var queuePeak = 0
@@ -88,6 +101,11 @@ final class AppModel {
         return waiting > 0 && queuePeak > 0 ? 1 - Double(waiting) / Double(queuePeak) : nil
     }
     private(set) var queuePaused = false
+    /// Why the queue is waiting on its own (battery, busy Mac), or nil. Shown in the status bar.
+    private(set) var queueWaitReason: String?
+    /// True once the user chose Run Anyway: the queue ignores battery and load until the library closes.
+    private(set) var queueOverride = false
+    private let queueConditions = AppQueueConditions()
     private var thumbnailGenerator: ThumbnailGenerator?
     private var statusPoll: Task<Void, Never>?
     let quickLook = QuickLook()
@@ -159,6 +177,7 @@ final class AppModel {
             library = opened
             libraryName = registry.libraries.first { $0.id == id }?.name
             try? registry.setDefault(id)
+            selectedFolderPath = nil
             selectedRootID = nil
             opened.removeObsoleteThumbnailSizes()
             thumbnailGenerator = ThumbnailGenerator(service: ThumbnailService(library: opened, fileSystem: fileSystem))
@@ -221,7 +240,7 @@ final class AppModel {
             let handlers = await ai.allHandlers(library: library, fileSystem: fs)
             let versions = await ai.layerVersions()
             guard self.library === library else { return }
-            let queue = JobQueue(library: library, handlers: handlers)
+            let queue = JobQueue(library: library, handlers: handlers, conditions: queueConditions)
             jobQueue = queue
             queuePaused = false
             Task.detached {
@@ -312,8 +331,12 @@ final class AppModel {
         activeSaved = nil
         queryError = nil
         waitingJobs = [:]
+        failedJobCount = 0
         queuePeak = 0
         queuePaused = false
+        queueWaitReason = nil
+        queueOverride = false
+        queueConditions.ignore = false
     }
 
     // MARK: Roots
@@ -375,6 +398,78 @@ final class AppModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Managed mode is per root and opt-in (ADR 0001, 0004).
+    func setManaged(_ managed: Bool, root id: Int64) {
+        do { try library?.setManaged(managed, forRoot: id); reloadRoots() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    func setStandardizationRule(_ rule: StandardizationRule?, root id: Int64) {
+        do { try library?.setStandardizationRule(rule, forRoot: id); reloadRoots() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    func setHoldback(days: Int?, releaseImmediately: Bool?, root id: Int64) {
+        do { try library?.setHoldback(days: days, releaseImmediately: releaseImmediately, forRoot: id); reloadRoots() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    /// Files were moved, renamed, trashed or re-encoded by an operation: reload everything that shows them.
+    func filesChanged() {
+        thumbnailGeneration += 1
+        reloadRoots()
+        reloadTags()
+        refresh()
+    }
+
+    /// A preview waiting for the user to apply or cancel (rotation). The sheet shows it.
+    var pendingPreview: ChangePreview?
+
+    /// Previews moving the selected files to the Trash (ADR 0020). Nothing moves until the user applies the preview.
+    func trashSelection() {
+        guard let library, !selectedFileIDs.isEmpty else { return }
+        let ids = selectedFiles.map(\.id)
+        let fs = fileSystem
+        Task {
+            let result = await Task.detached { () -> Result<ChangePreview, Error> in
+                Result { ChangePreview(trash: try library.planTrash(fileIDs: ids, fileSystem: fs), library: library, fileSystem: fs) }
+            }.value
+            guard self.library === library else { return }
+            switch result {
+            case .success(let p): pendingPreview = p
+            case .failure(let error): errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Previews turning the selected images. Nothing changes until the user applies the preview.
+    func rotateSelection(quarterTurnsClockwise turns: Int) {
+        guard let library, !selectedFileIDs.isEmpty else { return }
+        let ids = selectedFiles.filter { $0.kind == FileKind.image.rawValue }.map(\.id)
+        guard !ids.isEmpty else { errorMessage = "Select one or more images to rotate."; return }
+        let fs = fileSystem
+        Task {
+            let result = await Task.detached { () -> Result<ChangePreview, Error> in
+                Result {
+                    let plan = try library.planRotation(fileIDs: ids, quarterTurnsClockwise: turns, fileSystem: fs, transcoder: ImageIOTranscoder())
+                    return ChangePreview(rotation: plan, library: library, fileSystem: fs)
+                }
+            }.value
+            guard self.library === library else { return }
+            switch result {
+            case .success(let p): pendingPreview = p
+            case .failure(let error): errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// True when every selected file is in a managed root, so move and rename are allowed.
+    var selectionIsManaged: Bool {
+        let managed = Set(roots.filter(\.isManaged).map(\.id))
+        let chosen = selectedFiles
+        return !chosen.isEmpty && chosen.allSatisfy { managed.contains($0.rootID) }
     }
 
     private func reloadRoots() {
@@ -499,16 +594,35 @@ final class AppModel {
         }
     }
 
+    /// Runs file tags, folder rules and the AI layers again for the selected files. Pending suggestions are
+    /// replaced; user tags and earlier accept/reject choices stay.
+    func reanalyzeSelection() {
+        guard let library, !selectedFileIDs.isEmpty else { return }
+        let ids = Array(selectedFileIDs)
+        let ai = ai
+        Task {
+            let versions = await ai.layerVersions()
+            let result = await Task.detached { Result { try library.rerunTagging(fileIDs: ids, ai: versions) } }.value
+            guard self.library === library else { return }
+            switch result {
+            case .success: jobQueue?.start()
+            case .failure(let error): errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func reloadSuggestions() {
         guard let library else { return }
         Task {
-            let result = await Task.detached { () -> ([Suggestion], Int)? in
-                guard let list = try? library.reviewQueue(limit: 500), let count = try? library.suggestionCount() else { return nil }
-                return (list, count)
+            let sort = reviewSort
+            let result = await Task.detached { () -> ([Suggestion], Int, [String])? in
+                guard let list = try? library.reviewQueue(files: sort, fileLimit: 300), let count = try? library.suggestionCount() else { return nil }
+                return (list, count, ((try? library.suggestionNamespaces()) ?? []).map(\.name))
             }.value
-            guard self.library === library, let (list, count) = result else { return }
+            guard self.library === library, let (list, count, namespaces) = result else { return }
             suggestions = list
             suggestionCount = count
+            suggestionNamespaces = namespaces
         }
     }
 
@@ -520,6 +634,24 @@ final class AppModel {
             suggestions.removeAll { $0.id == suggestion.id }
             suggestionCount = max(suggestionCount - 1, 0)
             if accept { refresh() }
+        } catch {
+            errorMessage = error.localizedDescription
+            reloadSuggestions()
+        }
+    }
+
+    /// Accepts or rejects every pending suggestion for one file, after the user looked at it.
+    func decideAll(_ list: [Suggestion], accept: Bool) {
+        guard let library else { return }
+        do {
+            for s in list {
+                if accept { try library.acceptSuggestion(fileID: s.fileID, tag: s.tag) }
+                else { try library.rejectSuggestion(fileID: s.fileID, tag: s.tag) }
+            }
+            let done = Set(list.map(\.id))
+            suggestions.removeAll { done.contains($0.id) }
+            suggestionCount = max(suggestionCount - list.count, 0)
+            if accept { refresh(); reloadTags() }
         } catch {
             errorMessage = error.localizedDescription
             reloadSuggestions()
@@ -570,13 +702,14 @@ final class AppModel {
         guard let library else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rootID = selectedRootID
+        let under = selectedFolderPath
         let folders = folderFilter
         Task {
             let result = await Task.detached { () -> Result<([IndexedFile], Int), Error> in
                 Result {
                     let found = text.isEmpty
-                        ? try library.files(rootID: rootID, folders: folders, limit: Self.resultLimit)
-                        : try library.search(text, folders: folders, limit: Self.resultLimit).filter { rootID == nil || $0.rootID == rootID }
+                        ? try library.files(rootID: rootID, folders: folders, underFolder: under, limit: Self.resultLimit)
+                        : try library.search(text, folders: folders, limit: Self.resultLimit).filter { (rootID == nil || $0.rootID == rootID) && (under == nil || $0.relativePath.hasPrefix(under! + "/")) }
                     return (found, try library.fileCount())
                 }
             }.value
@@ -639,8 +772,23 @@ final class AppModel {
     /// Picks a folder in the sidebar. Leaving a saved search keeps its query in the box for the user to edit.
     func selectRoot(_ id: Int64?) {
         let wasSaved = activeSaved != nil
+        let wasFolder = selectedFolderPath != nil
         activeSaved = nil
-        if selectedRootID != id { selectedRootID = id } else if wasSaved { refresh() }
+        selectedFolderPath = nil
+        if selectedRootID != id { selectedRootID = id } else if wasSaved || wasFolder { refresh() }
+    }
+
+    /// Shows one folder and everything below it, like selecting a root does. The checkboxes are untouched.
+    func selectFolder(_ ref: FolderRef) {
+        let wasSaved = activeSaved != nil
+        activeSaved = nil
+        let path = ref.path.isEmpty ? nil : ref.path
+        if path == nil { selectRoot(ref.rootID); return }
+        let changed = selectedFolderPath != path || selectedRootID != ref.rootID
+        selectedFolderPath = path
+        keepFolder = true
+        defer { keepFolder = false }
+        if selectedRootID != ref.rootID { selectedRootID = ref.rootID } else if changed || wasSaved { refresh() }
     }
 
     /// Searches for one tag, as the tag browser asks.
@@ -729,11 +877,14 @@ final class AppModel {
 
     private func reloadWaitingJobs() async {
         guard let library else { return }
-        let counts = await Task.detached { (try? library.waitingJobCountsByKind()) ?? [:] }.value
+        let (counts, failed) = await Task.detached { ((try? library.waitingJobCountsByKind()) ?? [:], (try? library.jobCounts().failed) ?? 0) }.value
         guard self.library === library else { return }
+        if failed != failedJobCount { failedJobCount = failed }
         var grouped: [JobGroup: Int] = [:]
         for (kind, n) in counts { grouped[JobGroup(kind), default: 0] += n }
         if grouped != waitingJobs { waitingJobs = grouped }
+        let reason = grouped.isEmpty ? nil : queueConditions.lastReason
+        if reason != queueWaitReason { queueWaitReason = reason }
         let waiting = grouped.values.reduce(0, +)
         queuePeak = waiting == 0 ? 0 : max(queuePeak, waiting)
     }
@@ -742,6 +893,13 @@ final class AppModel {
     func pauseQueue() {
         jobQueue?.stop()
         queuePaused = true
+    }
+
+    /// Works through the queue even on battery or when the Mac is busy. Reset when the library closes.
+    func runQueueAnyway() {
+        queueConditions.ignore = true
+        queueOverride = true
+        queueWaitReason = nil
     }
 
     func resumeQueue() {
@@ -825,8 +983,12 @@ final class AppModel {
 
     /// Quick Look on the selection. Files that are not downloaded are skipped: previewing must not download (ADR 0011).
     func quickLookSelection() {
-        guard let library else { return }
         if quickLook.isShowing { quickLook.close(); return }
+        showQuickLookSelection(reportUndownloaded: true)
+    }
+
+    private func showQuickLookSelection(reportUndownloaded: Bool = false) {
+        guard let library else { return }
         let chosen = selectedFiles.prefix(200)
         let fs = fileSystem
         Task {
@@ -837,7 +999,7 @@ final class AppModel {
             }.value
             guard self.library === library else { return }
             if urls.isEmpty {
-                if !chosen.isEmpty { errorMessage = "These files are not downloaded. Open one to download it, then preview it." }
+                if reportUndownloaded, !chosen.isEmpty { errorMessage = "These files are not downloaded. Open one to download it, then preview it." }
             } else {
                 quickLook.show(urls)
             }
@@ -866,5 +1028,20 @@ enum JobGroup: String, CaseIterable, Sendable {
         case .fingerprint, .hashPartial, .hashFull: self = .duplicates
         default: self = .other
         }
+    }
+}
+
+/// The queue's throttle (ADR 0003) plus what the status bar needs: the last reason it waited, and the user's override.
+final class AppQueueConditions: QueueConditions, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _ignore = false
+    private var _last: String?
+    var ignore: Bool { get { lock.withLock { _ignore } } set { lock.withLock { _ignore = newValue; if newValue { _last = nil } } } }
+    var lastReason: String? { lock.withLock { _last } }
+
+    func pauseReason() -> String? {
+        let reason = ignore ? nil : SystemConditions().pauseReason()
+        lock.withLock { _last = reason }
+        return reason
     }
 }

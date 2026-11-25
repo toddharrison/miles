@@ -37,6 +37,18 @@ public struct Suggestion: Equatable, Identifiable, Sendable {
     public var id: String { "\(fileID):\(tag)" }
 }
 
+/// How the review queue orders files.
+public enum ReviewSort: Equatable, Hashable, Sendable {
+    /// Files with the most confident suggestion first.
+    case confidence
+    /// Files with the most pending suggestions first.
+    case mostSuggestions
+    /// Files with the most tags of any kind (accepted plus pending) first.
+    case mostTags
+    /// Files with the most pending suggestions in one namespace first, for example `location`.
+    case namespace(String)
+}
+
 public enum SuggestionError: Error, Equatable, LocalizedError, Sendable {
     case invalidThreshold(Double)
     case noSuchSuggestion(fileID: Int64, tag: String)
@@ -178,6 +190,56 @@ extension Library {
         }
     }
 
+    /// Pending suggestions for whole files: picks up to `fileLimit` files in `sort` order, then returns every pending
+    /// suggestion for each of them (most confident first), so a file is never shown with only some of its tags.
+    public func reviewQueue(files sort: ReviewSort, rootID: Int64? = nil, fileLimit: Int = 200) throws -> [Suggestion] {
+        try database.read { db in
+            var args: [DatabaseValueConvertible] = []
+            var orderArgs: [DatabaseValueConvertible] = []
+            let metric: String
+            switch sort {
+            case .confidence: metric = "MAX(ft.confidence)"
+            case .mostSuggestions: metric = "COUNT(*)"
+            case .mostTags: metric = "(SELECT COUNT(*) FROM file_tag x WHERE x.fileID = f.id AND x.status IN ('accepted', 'suggested'))"
+            case .namespace(let name): metric = "SUM(n.name = ?)"; orderArgs.append(name)
+            }
+            var sql = """
+                SELECT f.id FROM file_tag ft JOIN file f ON f.id = ft.fileID JOIN tag t ON t.id = ft.tagID JOIN namespace n ON n.id = t.namespaceID
+                WHERE ft.status = 'suggested' AND f.missingSince IS NULL
+                """
+            if let rootID { sql += " AND f.rootID = ?"; args.append(rootID) }
+            sql += " GROUP BY f.id ORDER BY \(metric) DESC, MAX(ft.confidence) DESC, f.id LIMIT ?"
+            args += orderArgs + [fileLimit]
+            let ids = try Int64.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+            guard !ids.isEmpty else { return [] }
+            let rank = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+            let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT f.id AS fileID, f.rootID, f.relativePath, n.name AS ns, t.name AS value, ft.confidence, ft.layer, ft.provider, ft.model
+                FROM file_tag ft JOIN file f ON f.id = ft.fileID JOIN tag t ON t.id = ft.tagID JOIN namespace n ON n.id = t.namespaceID
+                WHERE ft.status = 'suggested' AND f.id IN (\(marks))
+                ORDER BY ft.confidence DESC, n.name, t.name
+                """, arguments: StatementArguments(ids))
+            let all = rows.map {
+                Suggestion(fileID: $0["fileID"], rootID: $0["rootID"], relativePath: $0["relativePath"],
+                           tag: TagName(unchecked: $0["ns"], $0["value"]), confidence: $0["confidence"], layer: $0["layer"],
+                           provider: $0["provider"], model: $0["model"])
+            }
+            return all.enumerated().sorted { (rank[$0.element.fileID]!, $0.offset) < (rank[$1.element.fileID]!, $1.offset) }.map(\.element)
+        }
+    }
+
+    /// Namespaces that have pending suggestions, with how many, for choosing a sort.
+    public func suggestionNamespaces() throws -> [(name: String, count: Int)] {
+        try database.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT n.name AS name, COUNT(*) AS c FROM file_tag ft JOIN file f ON f.id = ft.fileID
+                JOIN tag t ON t.id = ft.tagID JOIN namespace n ON n.id = t.namespaceID
+                WHERE ft.status = 'suggested' AND f.missingSince IS NULL GROUP BY n.name ORDER BY c DESC, n.name
+                """).map { (name: $0["name"], count: $0["c"]) }
+        }
+    }
+
     public func suggestionCount(rootID: Int64? = nil) throws -> Int {
         try database.read { db in
             try Int.fetchOne(db, sql: """
@@ -219,5 +281,29 @@ extension Library {
                 """, arguments: StatementArguments([minConfidence] + (rootID.map { [DatabaseValueConvertible]([$0]) } ?? [])))
             return db.changesCount
         }
+    }
+}
+
+extension Library {
+    /// Forgets that tagging layers ran for these files and queues them again: file tags, folder rules and, for the
+    /// layers in `ai`, the AI layers. Pending suggestions are replaced by the next run. User tags, accepted tags and
+    /// rejected suggestions stay (ADR 0010). Returns how many jobs were added.
+    @discardableResult
+    public func rerunTagging(fileIDs: [Int64], ai: [TagLayer: Int]) throws -> Int {
+        guard !fileIDs.isEmpty else { return 0 }
+        var layers: [TagLayer] = [.metadata, .pathRules]
+        layers += ai.keys.sorted { $0.rawValue < $1.rawValue }
+        try database.write { db in
+            let marks = fileIDs.map { _ in "?" }.joined(separator: ", ")
+            let layerMarks = layers.map { _ in "?" }.joined(separator: ", ")
+            try db.execute(sql: "DELETE FROM file_layer_run WHERE layer IN (\(layerMarks)) AND fileID IN (\(marks))",
+                           arguments: StatementArguments(layers.map { $0.rawValue as DatabaseValueConvertible } + fileIDs.map { $0 as DatabaseValueConvertible }))
+        }
+        // Only these files lost their run record, so only they (and anything already stale) are queued.
+        var added = try enqueueStaleTaggingJobs(layers: layers.filter { !$0.isAI })
+        for (layer, version) in ai.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            added += try enqueueStaleAIJobs(layer: layer, version: version)
+        }
+        return added
     }
 }

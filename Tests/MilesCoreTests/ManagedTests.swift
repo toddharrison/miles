@@ -32,6 +32,15 @@ struct FakeTranscoder: ImageTranscoder {
         }
         return Self.make(width: w, height: h, quality: quality, format: format.rawValue, gps: info.hasLocation && !stripLocation)
     }
+
+    /// A quarter turn swaps width and height, so the content really changes; four turns change nothing.
+    func rotated(_ data: Data, quarterTurnsClockwise turns: Int) throws -> Data {
+        guard let info = inspect(data), let format = info.format, info.frameCount == 1, !info.isRaw else { throw TranscodeError.unsupported }
+        guard turns % 4 != 0 else { return data }
+        let swap = turns % 2 != 0
+        return Self.make(width: swap ? info.height : info.width, height: swap ? info.width : info.height, quality: 0.95,
+                         format: format.rawValue, gps: info.hasLocation)
+    }
 }
 
 @Suite("Managed roots, standardization and holdback")
@@ -405,6 +414,14 @@ struct ManagedTests {
         let clash = try m.library.planMoves([MoveRequest(fileID: try m.e.id("a.jpg"), toRelativePath: "x.jpg"),
                                              MoveRequest(fileID: try m.e.id("c.txt"), toRelativePath: "x.jpg")], fileSystem: m.fs)
         #expect(clash.steps.count == 1 && clash.skipped.count == 1)
+    }
+
+    @Test func aMoveIsNeverRoutedThroughASymbolicLink() throws {
+        let m = try MoveEnv()
+        m.fs.addSymlink("/Fake/photos/elsewhere")   // a link in the root that points somewhere outside it
+        let plan = try m.move("a.jpg", to: "elsewhere/a.jpg")
+        #expect(plan.steps.isEmpty && plan.skipped.first?.reason.contains("symbolic link") == true)
+        #expect(try m.move("a.jpg", to: "elsewhere/deeper/a.jpg").steps.isEmpty)
     }
 
     @Test func applyRefusesAMoveWhoseDestinationAppearedAfterThePreview() throws {

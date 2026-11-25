@@ -54,7 +54,30 @@ public struct FoundationModelsProvider: TagProvider, QueryTranslationProvider {
     /// Whether the system model accepts images.
     public var acceptsImages: Bool { SystemLanguageModel.default.capabilities.contains(.vision) }
 
+    /// Errors that repeat for the same file (guardrails, content the model cannot process) become a refusal; others stay failures.
+    static func refusal(from error: Error) -> TagProviderRefusal? {
+        if let e = error as? LanguageModelError {
+            switch e {
+            case .guardrailViolation, .refusal, .unsupportedTranscriptContent, .unsupportedLanguageOrLocale, .unsupportedCapability:
+                return TagProviderRefusal(e.localizedDescription)
+            default: return nil
+            }
+        }
+        if let e = error as? LanguageModelSession.GenerationError {
+            switch e {
+            case .guardrailViolation, .unsupportedLanguageOrLocale: return TagProviderRefusal(e.localizedDescription)
+            default: return nil
+            }
+        }
+        return nil
+    }
+
     public func suggestTags(for input: TagInput) async throws -> [TagCandidate] {
+        do { return try await generateTags(for: input) }
+        catch { throw Self.refusal(from: error) ?? error }
+    }
+
+    private func generateTags(for input: TagInput) async throws -> [TagCandidate] {
         let generated: GeneratedTags
         switch input {
         case .text(let text, let fileName):

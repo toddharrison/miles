@@ -5,10 +5,10 @@ How to carry Miles on an external drive (ADR 0012). Everything here is already e
 ## Set up
 1. Format the drive APFS or HFS+ (exFAT and network shares are refused as library locations).
 2. In Miles, **New Library…** and choose a folder on the drive, for example `/Volumes/Travel/Miles`. The library folder then holds the database, thumbnails, backups and the lock file.
-3. Add the drive's folders as roots. Roots are stored as drive identity plus relative path, so they keep working when the drive mounts under another name or on another Mac.
+3. Add the drive's folders as roots. Roots are stored as drive identity plus relative path, so they keep working when the drive mounts under another name or on another Mac. A root may contain the library folder (the whole drive can be a root): Miles never indexes its own library folder (ADR 0021). The library folder itself cannot be a root.
 4. Copy `Miles.app` to the drive, next to the library folder (for example `/Volumes/Travel/Miles.app`). Update the copy whenever you update the app on your main Mac (see Versions).
 
-Image holdbacks (ADR 0006) live in a `Miles` folder at the top of the volume of the file they came from, not always inside the library folder.
+Image holdbacks (ADR 0006) live in a hidden `.miles-holdback` folder at the top of the volume of the file they came from (under `~/Library/Application Support/Miles/Holdback` for the boot volume), not inside the library folder. They are never indexed.
 
 ## Using it on another Mac
 1. Connect the drive and open `Miles.app` from it. Run the copy only on a Mac whose macOS meets the minimum.

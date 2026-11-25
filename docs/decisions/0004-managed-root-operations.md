@@ -1,6 +1,6 @@
 # 0004. Operations allowed in managed roots, and coexistence with other apps
 
-- Status: accepted, amended by [0006](0006-image-standardization.md) (image re-encoding is now allowed in managed roots under its rules)
+- Status: accepted, amended by [0006](0006-image-standardization.md) (image re-encoding is now allowed in managed roots under its rules) and by [0018](0018-rotate-images-on-disk.md) (rotating images on disk, in any root)
 - Date: 2026-11-06
 
 ## Context

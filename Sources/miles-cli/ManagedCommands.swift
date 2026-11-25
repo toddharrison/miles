@@ -98,6 +98,28 @@ extension CLI {
         if !outcome.failures.isEmpty { throw Failure(message: "\(outcome.failures.count) files were not changed") }
     }
 
+    static func rotateCommand(_ args: inout [String], library: Library, fs: FileSystem) throws {
+        let apply = takeFlag("--apply", from: &args)
+        let turns = takeFlag("--left", from: &args) ? -1 : takeFlag("--right", from: &args) ? 1 : takeFlag("--180", from: &args) ? 2 : 0
+        guard turns != 0, !args.isEmpty else { throw Failure(message: "usage: rotate <file-id>... (--left|--right|--180) [--apply]") }
+        let ids = try args.map { try fileID($0) }
+        let transcoder = ImageIOTranscoder()
+        let plan = try library.planRotation(fileIDs: ids, quarterTurnsClockwise: turns, fileSystem: fs, transcoder: transcoder)
+        for step in plan.steps { print("  rotate file \(step.fileID): \(step.path)") }
+        for skip in plan.skipped { print("  skip \(skip.path): \(skip.reason)") }
+        guard !plan.isEmpty else { throw Failure(message: "nothing to do") }
+        if plan.originalsReleasedImmediately > 0 {
+            print("  \(plan.originalsReleasedImmediately) originals go straight to the Trash (their root releases immediately): 'ops undo' will not restore them")
+        }
+        guard apply else { print("preview only; add --apply to do it"); return }
+        let outcome = try library.applyRotation(plan, fileSystem: fs, transcoder: transcoder, holdback: .standard(libraryID: library.id))
+        for f in outcome.failures { print("  failed file \(f.fileID): \(f.reason)") }
+        if let batch = outcome.batch {
+            print("done: \(outcome.rotatedFileIDs.count) files" + (outcome.released > 0 ? "; \(outcome.released) originals sent to the Trash" : "; undo with 'ops undo \(batch)'"))
+        }
+        if !outcome.failures.isEmpty { throw Failure(message: "\(outcome.failures.count) files were not changed") }
+    }
+
     static func moveCommand(_ command: String, _ args: inout [String], library: Library, fs: FileSystem) throws {
         let apply = takeFlag("--apply", from: &args)
         let plan: MovePlan

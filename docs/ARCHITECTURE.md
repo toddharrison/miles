@@ -8,13 +8,16 @@ Xcode project plus a local Swift package: `MilesCore` (logic, no SwiftUI or AppK
 
 ## Invariants
 
-**Files are precious (ADR 0001, 0004, 0006, 0007)**
+**Files are precious (ADR 0001, 0004, 0006, 0007, 0021)**
 - Unmanaged roots are changed only by explicit, user-initiated, previewed, journaled actions. Miles never acts on them in the background.
 - Managed roots are opt-in. Move and rename only through user-approved actions. Image re-encoding only through standardization rules (ADR 0006).
 - Miles never deletes files directly. Removal goes to the Trash.
 - `.photoslibrary` packages and other app-owned libraries are never indexed or modified.
 - Every change to a file is written to the `operation` journal before it runs, and is undoable until its holdback is released. A file is re-verified (local, unchanged, same content hash) just before Miles acts on it.
-- Indexing and thumbnail generation never download an iCloud file.
+- When copies are trashed in favour of one the user keeps, the kept copy is verified first (on disk, unchanged, same content). If it fails, nothing is trashed (ADR 0021).
+- Indexing and thumbnail generation never download an iCloud file. Nor does any preview or operation: a file that is not local on disk, whatever the index says, is skipped.
+- Miles' own folders (the library folder, the holdback) are never indexed, even inside a root, and a root is never one of them (ADR 0021).
+- Miles removes its own files one at a time, never a folder with contents.
 
 **Data (ADR 0002, 0005, 0012)**
 - The database is never in iCloud or any synced folder, and only on a local filesystem.

@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import MilesCore
 import Vision
 
@@ -22,6 +23,12 @@ public struct VisionProvider: TagProvider {
     public func suggestTags(for input: TagInput) async throws -> [TagCandidate] {
         guard case .image(let path) = input else { return [] }
         let url = URL(fileURLWithPath: path)
+        // Vision throws on an image with no pixels (a damaged or empty file); trying again never helps.
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           (props[kCGImagePropertyPixelWidth] as? Int ?? 1) == 0 || (props[kCGImagePropertyPixelHeight] as? Int ?? 1) == 0 {
+            throw TagProviderRefusal("the image has no pixels")
+        }
         var candidates: [TagCandidate] = []
 
         let labels = try await ClassifyImageRequest().perform(on: url)

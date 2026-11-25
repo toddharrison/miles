@@ -83,6 +83,9 @@ private final class RootScan {
     var rootVolumeID = ""
     var rootPath = ""
     var exclusions = Exclusions()
+    /// Identities of Miles' own folders (`Library.ownFolders`) that exist. By identity, not path, so a
+    /// differently spelled or cased path to the same folder is still recognised.
+    var ownFolders: Set<String> = []
     var start = Date()
     var mayHaveCandidates = false
     var candidateRootPaths: [Int64: String?] = [:]
@@ -122,8 +125,11 @@ private final class RootScan {
             return result
         }
         rootPath = path
+        ownFolders = Set(library.ownFolders.compactMap { try? fs.metadata(at: $0) }.filter(\.isDirectory).map(Self.identity))
         return try walk(startRelative: startRelative)
     }
+
+    private static func identity(_ meta: FileMetadata) -> String { "\(meta.volumeID):\(meta.fileID)" }
 
     private func walk(startRelative: String) throws -> ScanResult {
         start = library.scanClock.next(after: options.now())
@@ -137,6 +143,9 @@ private final class RootScan {
             for component in startRelative.split(separator: "/") {
                 prefix += (prefix.isEmpty ? "" : "/") + component
                 if exclusions.excludes(name: String(component), relativePath: prefix) { return result }
+                // Nor is anything inside Miles' own data. Its database writes report as file events here.
+                if !ownFolders.isEmpty, let meta = try? fs.metadata(at: rootPath + "/" + prefix), meta.isDirectory,
+                   ownFolders.contains(Self.identity(meta)) { return result }
             }
         }
 
@@ -193,6 +202,8 @@ private final class RootScan {
                 catch { skipped.append(rel); continue }
                 if meta.isSymlink { continue }
                 if meta.isDirectory {
+                    // Miles' own data (this library's folder, the holdback) is not the user's files.
+                    if ownFolders.contains(Self.identity(meta)) { continue }
                     // Listing a dataless directory could download it; another volume is not this root's.
                     if meta.isDataless || meta.volumeID != rootVolumeID { skipped.append(rel) }
                     else { stack.append((path, rel)) }

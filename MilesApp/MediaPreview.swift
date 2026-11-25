@@ -8,6 +8,10 @@ import SwiftUI
 struct MediaPreview: View {
     @Bindable var model: AppModel
     let file: IndexedFile
+    /// The tallest the preview may be: small in the inspector, unlimited when it is the main view.
+    var maxHeight: CGFloat = 300
+    /// The longest side a still image is decoded at.
+    var maxPixelSize = 1600
     @State private var image: NSImage?
     /// An image with several frames (GIF, APNG, animated WebP), played by AppKit instead of shown as one frame.
     @State private var animated: NSImage?
@@ -16,7 +20,7 @@ struct MediaPreview: View {
 
     var body: some View {
         content
-            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: 300)
+            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: maxHeight)
             .task(id: "\(file.id)-\(file.icloudStatus)-\(file.modified)") { await load() }
             .onDisappear { player?.pause() }
     }
@@ -69,7 +73,7 @@ struct MediaPreview: View {
                 return (CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 1600,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                 ] as CFDictionary), nil)
             }.value
             guard !Task.isCancelled else { return }

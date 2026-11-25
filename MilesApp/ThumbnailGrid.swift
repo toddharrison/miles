@@ -17,6 +17,7 @@ struct ThumbnailGrid: NSViewRepresentable {
     var onOpen: (IndexedFile) -> Void
     var onOpenSelection: () -> Void
     var onReveal: () -> Void
+    var onTrash: () -> Void
     var onQuickLook: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -40,10 +41,11 @@ struct ThumbnailGrid: NSViewRepresentable {
         collection.onOpen = { [weak coordinator] index in coordinator?.open(index) }
         collection.onSelectionChanged = { [weak coordinator] in coordinator?.reportSelection() }
         collection.onOpenSelection = { [weak coordinator] in coordinator?.onOpenSelection() }
+        collection.onTrash = { [weak coordinator] in coordinator?.onTrash() }
         collection.onQuickLook = { [weak coordinator] in coordinator?.onQuickLook() }
         let menu = NSMenu()
         for (title, action) in [("Open", #selector(Coordinator.menuOpen)), ("Reveal in Finder", #selector(Coordinator.menuReveal)),
-                                ("Quick Look", #selector(Coordinator.menuQuickLook))] {
+                                ("Quick Look", #selector(Coordinator.menuQuickLook)), ("Move to Trash…", #selector(Coordinator.menuTrash))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = coordinator
             menu.addItem(item)
@@ -66,6 +68,7 @@ struct ThumbnailGrid: NSViewRepresentable {
         c.onSelect = onSelect
         c.onOpenSelection = onOpenSelection
         c.onReveal = onReveal
+        c.onTrash = onTrash
         c.onQuickLook = onQuickLook
         let changed = c.files != files
         let regenerated = c.generation != generation
@@ -86,6 +89,7 @@ struct ThumbnailGrid: NSViewRepresentable {
         var onSelect: (Set<Int64>) -> Void = { _ in }
         var onOpenSelection: () -> Void = {}
         var onReveal: () -> Void = {}
+        var onTrash: () -> Void = {}
         var onQuickLook: () -> Void = {}
         var generation = 0
         var thumbnailPath: (Int64) -> String = { _ in "" }
@@ -121,6 +125,7 @@ struct ThumbnailGrid: NSViewRepresentable {
         @objc func menuOpen() { onOpenSelection() }
         @objc func menuReveal() { onReveal() }
         @objc func menuQuickLook() { onQuickLook() }
+        @objc func menuTrash() { onTrash() }
     }
 }
 
@@ -131,11 +136,13 @@ final class OpenableCollectionView: NSCollectionView {
     var onSelectionChanged: (() -> Void)?
     var onOpenSelection: (() -> Void)?
     var onQuickLook: (() -> Void)?
+    var onTrash: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 49: onQuickLook?()
         case 36, 76: onOpenSelection?()
+        case 51, 117: onTrash?()  // Delete, Forward Delete: opens the preview sheet, nothing moves until confirmed
         default: super.keyDown(with: event)
         }
     }

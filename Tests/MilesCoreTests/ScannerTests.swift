@@ -466,6 +466,43 @@ final class ReadCountingFileSystem: FileSystem, @unchecked Sendable {
 /// The same behaviours against a real directory tree, to catch what the fake cannot (lstat, inode identity, symlinks).
 @Suite("Scanner on disk")
 struct RealDiskScannerTests {
+    /// A portable library usually sits on the drive it indexes (docs/PORTABLE.md). Its own database, thumbnails
+    /// and backups are Miles' data, not the user's files: indexing them would offer the thumbnails as duplicates
+    /// of the photos, put the database up for trashing, and make every scan trigger another one.
+    @Test func aLibraryFolderInsideARootIsNeverIndexed() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let fs = RealFileSystem()
+        let drive = try tmp.subdirectory("drive")
+        try Data("jpeg".utf8).write(to: URL(fileURLWithPath: drive + "/a.jpg"))
+        let lib = try Library.create(at: drive + "/Miles", fileSystem: fs); defer { try? lib.close() }
+        _ = try tmp.subdirectory("drive/Miles/thumbnails/256")
+        try Data("thumb".utf8).write(to: URL(fileURLWithPath: drive + "/Miles/thumbnails/256/1.jpg"))
+        let root = try lib.addRoot(at: drive, fileSystem: fs, registry: LibraryRegistry(preferences: InMemoryPreferences()))
+
+        try lib.scan(rootID: root.id, fileSystem: fs)
+        #expect(try lib.files(rootID: root.id).map(\.relativePath) == ["a.jpg"])
+        // A file event inside the library folder (every database write makes one) indexes nothing either.
+        try lib.scan(rootID: root.id, scope: .subtree("Miles/thumbnails/256/1.jpg"), fileSystem: fs)
+        try lib.scan(rootID: root.id, scope: .subtree("Miles"), fileSystem: fs)
+        #expect(try lib.files(rootID: root.id).map(\.relativePath) == ["a.jpg"])
+    }
+
+    @Test func fileEventsInsideTheLibraryFolderCauseNoScan() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let fs = RealFileSystem()
+        let drive = try tmp.subdirectory("drive")
+        let lib = try Library.create(at: drive + "/Miles", fileSystem: fs); defer { try? lib.close() }
+        let root = try lib.addRoot(at: drive, fileSystem: fs, registry: LibraryRegistry(preferences: InMemoryPreferences()))
+        try Data("jpeg".utf8).write(to: URL(fileURLWithPath: drive + "/a.jpg"))
+        let coordinator = IndexCoordinator(library: lib, fileSystem: fs, source: ManualChangeSource(), debounce: 60, reconcileInterval: 3600)
+
+        coordinator.handle([FileChange(path: lib.databasePath + "-wal", mustScanSubtree: false),
+                            FileChange(path: lib.directory, mustScanSubtree: true)])
+        #expect(coordinator.flush().isEmpty, "Miles' own writes must not start a scan, or scanning never stops")
+        coordinator.handle([FileChange(path: drive + "/a.jpg", mustScanSubtree: false)])
+        #expect(coordinator.flush().map(\.rootID) == [root.id])
+    }
+
     @Test func scansARealTreeAndFollowsRenames() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let fs = RealFileSystem()

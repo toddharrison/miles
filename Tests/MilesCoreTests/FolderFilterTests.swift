@@ -44,6 +44,17 @@ struct FolderFilterTests {
         #expect(node(try e.library.folderTree(), "city") == nil)
     }
 
+    @Test func underFolderShowsThatFolderAndEverythingBelowIt() throws {
+        let e = try env()
+        let id = try root(e).id
+        func paths(_ folder: String?) throws -> [String] { try e.library.files(rootID: id, underFolder: folder).map(\.relativePath) }
+        #expect(try paths("beach") == ["beach/day1.jpg", "beach/day2.jpg", "beach/raw/r1.jpg"])
+        #expect(try paths("beach/raw") == ["beach/raw/r1.jpg"])
+        #expect(try paths("my_files") == ["my_files/a%b.jpg"])
+        #expect(try paths("be") == [])          // a prefix of a name is not a folder
+        #expect(try paths(nil).count == 6)
+    }
+
     // MARK: Checkbox state
 
     @Test func everythingIsCheckedByDefault() throws {

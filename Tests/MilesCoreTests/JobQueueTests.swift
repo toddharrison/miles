@@ -76,6 +76,22 @@ struct JobQueueTests {
         #expect(try e.library.jobCounts().total == 0)
     }
 
+    @Test func failedJobsListTheirFilesAndCanBeRetriedOrClearedOneByOne() throws {
+        let e = try Env(files: 2)
+        try e.library.enqueueJobs(kind: .tagMetadata, fileIDs: e.ids)
+        let first = try #require(try e.library.claimNextJob(kinds: [.tagMetadata], now: e.clock.now))
+        try e.library.failJob(first.id, error: "boom", now: e.clock.now, maxAttempts: 1, retryDelay: 1)
+        let details = try e.library.failedJobDetails()
+        #expect(details.count == 1 && details[0].job.error == "boom" && details[0].relativePath == "f0.jpg")
+
+        #expect(try e.library.retryFailedJobs(ids: [first.id]) == 1)
+        #expect(try e.library.failedJobDetails().isEmpty)
+        let again = try #require(try e.library.claimNextJob(kinds: [.tagMetadata], now: e.clock.now))
+        try e.library.failJob(again.id, error: "boom", now: e.clock.now, maxAttempts: 1, retryDelay: 1)
+        #expect(try e.library.clearFailedJobs(ids: [again.id]) == 1)
+        #expect(try e.library.jobCounts().failed == 0)
+    }
+
     @Test func aFailingJobRetriesAfterADelayThenStaysFailed() async throws {
         let e = try Env(files: 1)
         try e.library.enqueueJobs(kind: .tagMetadata, fileIDs: e.ids)

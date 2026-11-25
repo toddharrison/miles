@@ -44,6 +44,14 @@ public enum TagInput: Sendable {
     case text(String, fileName: String)
 }
 
+/// A provider's answer that will not change on a retry: the model refused the file or cannot read it. The job handler
+/// records the layer as run with nothing proposed, so the file stops counting as due instead of failing every restart.
+public struct TagProviderRefusal: Error, LocalizedError, Equatable, Sendable {
+    public var reason: String
+    public init(_ reason: String) { self.reason = reason }
+    public var errorDescription: String? { reason }
+}
+
 /// Layer 3 and 4 tagging (ADR 0010). A provider suggests tags; it never writes anything itself.
 public protocol TagProvider: Sendable {
     var info: ProviderInfo { get }

@@ -27,6 +27,16 @@ struct RootTests {
         #expect(try lib.roots() == [root])
     }
 
+    @Test func aRootCannotBeTheLibraryFolderOrInsideIt() throws {
+        let env = Env(tmp: try TempDir()); defer { env.tmp.cleanup() }
+        let lib = try library("A", in: env); defer { try? lib.close() }
+        let inside = try env.tmp.subdirectory("libs/A/thumbnails")
+        #expect(throws: LibraryError.insideMilesData(lib.directory)) { try lib.addRoot(at: lib.directory, fileSystem: fs, registry: env.registry) }
+        #expect(throws: LibraryError.insideMilesData(canonicalPath(inside))) { try lib.addRoot(at: inside, fileSystem: fs, registry: env.registry) }
+        // A folder that contains the library folder is fine: the scanner skips the library folder.
+        #expect(try lib.addRoot(at: env.tmp.path + "/libs", fileSystem: fs, registry: env.registry).mode == "unmanaged")
+    }
+
     @Test func refusesNonDirectories() throws {
         let env = Env(tmp: try TempDir()); defer { env.tmp.cleanup() }
         let lib = try library("A", in: env); defer { try? lib.close() }

@@ -81,7 +81,8 @@ public protocol FileSystem: Sendable {
     func writeFile(_ data: Data, to path: String) throws
     /// Creates the file only if it does not exist (O_EXCL); throws `alreadyExists` otherwise.
     func createFileExclusively(_ data: Data, at path: String) throws
-    /// Removes a file Miles itself created (lock files). Never use for user files.
+    /// Removes one file Miles itself created (lock files, staging files), or one empty folder Miles made.
+    /// Never recursive, and never for user files.
     func removeMilesOwnedFile(at path: String) throws
     /// Downloads an iCloud placeholder and waits until it is local. Only ever called for a user's
     /// explicit action (opening a file) or an approved per-root "fetch once" (ADR 0011).

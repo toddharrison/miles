@@ -146,6 +146,39 @@ extension Library {
         return VerifiedFile(id: id, path: path, hash: hash, volumeID: row["volumeID"], fileIdentity: row["fileID"], size: file.size)
     }
 
+    /// How far to check the copy the user is keeping. A preview reads no content; applying does.
+    enum KeptCopyCheck {
+        /// At its indexed path, a plain file, with the indexed size and time.
+        case metadata
+        /// As `metadata`, and a local copy with a recorded full hash is read again and must still have it.
+        case contentIfKnown
+        /// As `contentIfKnown`, and a copy whose content cannot be checked (not local, never hashed) is refused.
+        case content
+    }
+
+    /// The copy the user is keeping must still be what the index says before any other copy goes to the Trash.
+    /// Without this, a kept copy that was removed or edited outside Miles since the last scan would leave the
+    /// Trash holding the only good copies. Throws, having changed nothing. Never downloads.
+    func verifyKeptCopy(id: Int64, check: KeptCopyCheck, fileSystem fs: FileSystem) throws {
+        func refused(_ why: String) -> OperationError { .refused("the copy to keep \(why); nothing was changed") }
+        guard let row = try database.read({ db in
+            try Row.fetchOne(db, sql: "SELECT fullHash FROM file WHERE id = ?", arguments: [id])
+        }), let file = try file(id: id) else { throw refused("(file \(id)) is no longer indexed") }
+        guard file.missingSince == nil, let path = try? absolutePath(of: file, fileSystem: fs),
+              let live = try? fs.metadata(at: path), !live.isDirectory, !live.isSymlink else {
+            throw refused("(\(file.relativePath)) is no longer at its indexed path; scan again")
+        }
+        guard live.size == file.size, abs(live.modified.timeIntervalSince(file.modified)) < 0.01 else {
+            throw refused("(\(path)) changed since it was indexed; scan again")
+        }
+        guard check != .metadata else { return }
+        guard file.icloudStatus == "local", !live.isDataless, let hash = row["fullHash"] as Data? else {
+            if check == .content { throw refused("(\(path)) is not downloaded or not hashed, so its content cannot be checked") }
+            return
+        }
+        guard ContentHash.full(of: path, fileSystem: fs) == hash else { throw refused("(\(path)) no longer matches its recorded content") }
+    }
+
     /// Brings a file record in step with what is on disk after an operation or undo, keeping its identity
     /// (and so its tags). `missing` marks it missing without touching the disk record.
     func syncFileRow(id: Int64, path: String, fileSystem fs: FileSystem, now: Date) throws {
@@ -166,13 +199,15 @@ extension Library {
     func performTrash(fileID: Int64, batch: String, fileSystem fs: FileSystem, now: Date) throws -> OperationRecord {
         let file = try verifiedFile(id: fileID, fileSystem: fs)
         let opID = try insertOperation(kind: .trash, batch: batch, fileID: fileID, from: file.path, to: "", hash: file.hash, now: now)
-        do {
-            let trashed = try fs.trash(at: file.path)
-            try finishOperation(opID, state: .done, toPath: trashed)
-        } catch {
+        let trashed: String
+        do { trashed = try fs.trash(at: file.path) }
+        catch {
             try? finishOperation(opID, state: .failed, error: error.localizedDescription)
             throw OperationError.refused("could not move \(file.path) to the Trash: \(error.localizedDescription)")
         }
+        // Outside the catch above: if recording fails now, the file is in the Trash, and the row must not say
+        // "failed, not moved". It stays pending and recovery settles it from the disk.
+        try finishOperation(opID, state: .done, toPath: trashed)
         try syncFileRow(id: fileID, path: file.path, fileSystem: fs, now: now)
         return try operations(batch: batch).last { $0.id == opID }!
     }

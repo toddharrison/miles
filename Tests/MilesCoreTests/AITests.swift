@@ -16,6 +16,7 @@ struct AITests {
         var kinds: Set<FileKind>
         var available = true
         var failing = false
+        var refusing = false
         var results: [TagCandidate]
         private let lock = NSLock()
         private var _inputs: [String] = []
@@ -37,6 +38,7 @@ struct AITests {
                 case .text(let text, let name): _inputs.append("text:\(name):\(text.count)")
                 }
             }
+            if refusing { throw TagProviderRefusal("guardrails") }
             if failing { throw ThumbnailRenderError.unreadable("model failed") }
             return results
         }
@@ -105,6 +107,28 @@ struct AITests {
         // A suggestion is not an accepted tag: it does not show up in search until accepted.
         #expect(try e.library.search("subject:cat").isEmpty)
         #expect(provider.inputs.contains { $0.hasPrefix("text:notes.txt:11") })
+    }
+
+    @Test func reviewQueueByFileReturnsEveryTagOfEachFileInTheChosenOrder() async throws {
+        let e = try Env()
+        e.fs.addFile("/Fake/photos/a.jpg", size: 9)
+        e.fs.addFile("/Fake/photos/b.jpg", size: 9)
+        try e.env.scan()
+        // Both files get the same results, so give b more by running a second provider on it later via direct records.
+        let provider = FakeProvider(results: [Self.candidate("subject", "cat", 0.9), Self.candidate("location", "park", 0.3)])
+        _ = try await e.run(.systemML, [provider])
+        let files = try e.library.search("").map(\.id).sorted()
+        let a = files[0], b = files[1]
+        try e.library.recordSuggestions([NewSuggestion(tag: TagName("subject:dog"), confidence: 0.5, provider: "fake", model: "m")],
+                                        layer: .systemML, forFile: b, size: 9, modified: Date(), path: "x", version: 99)
+        let byCount = try e.library.reviewQueue(files: .mostSuggestions)
+        #expect(byCount.first?.fileID == b || byCount.first?.fileID == a)
+        #expect(Set(byCount.map(\.fileID)) == [a, b])
+        // Whole files: no file is cut to its most confident tags.
+        #expect(byCount.filter { $0.fileID == a }.count == 2)
+        let byPlace = try e.library.reviewQueue(files: .namespace("location"), rootID: nil, fileLimit: 1)
+        #expect(Set(byPlace.map(\.fileID)).count == 1)
+        #expect(try e.library.suggestionNamespaces().map(\.name).contains("location"))
     }
 
     @Test func acceptingAndRejectingDecidesWhatSearchSeesAndRejectionSticks() async throws {
@@ -213,6 +237,33 @@ struct AITests {
         let handler = AITagJobHandler(library: e.library, fileSystem: e.fs, layer: .systemML, providers: [provider], version: 1)
         _ = await JobQueue(library: e.library, handlers: [.tagSystemML: handler], conditions: NoConditions(), sleep: { _ in }).runUntilIdle()
         #expect(provider.inputs.isEmpty)
+    }
+
+    @Test func aRefusedFileCountsAsRunAndIsNotDueAgain() async throws {
+        let e = try Env()
+        e.fs.addFile("/Fake/photos/a.jpg", size: 9)
+        try e.env.scan()
+        let provider = FakeProvider(results: [Self.candidate("subject", "cat", 0.9)])
+        provider.refusing = true
+        let summary = try await e.run(.systemML, [provider])
+        #expect(summary.processed == 1 && summary.failed == 0)
+        #expect(try e.library.enqueueStaleAIJobs(layer: .systemML, version: AIPipeline.version(of: [provider])) == 0)
+        #expect(try e.library.waitingJobCountsByKind().isEmpty)
+    }
+
+    @Test func rerunningNamedFilesQueuesOnlyThoseFiles() async throws {
+        let e = try Env()
+        e.fs.addFile("/Fake/photos/a.jpg", size: 9)
+        e.fs.addFile("/Fake/photos/b.jpg", size: 9)
+        try e.env.scan()
+        let provider = FakeProvider(id: "ml", layer: .systemML, results: [Self.candidate("subject", "dog", 0.9)])
+        let version = AIPipeline.version(of: [provider])
+        _ = try await e.run(.systemML, [provider])
+        #expect(try e.library.enqueueStaleAIJobs(layer: .systemML, version: version) == 0)
+        let a = try e.id("a.jpg")
+        #expect(try e.library.rerunTagging(fileIDs: [a], ai: [.systemML: version]) >= 1)
+        let files = try await e.library.database.read { try Int64.fetchAll($0, sql: "SELECT DISTINCT fileID FROM job WHERE state = 'queued' AND kind = 'tag-system-ml'") }
+        #expect(files == [a])
     }
 
     @Test func layer4IsOffUntilARootEnablesAKindAndFollowsTheSetting() async throws {

@@ -16,6 +16,13 @@ extension Library {
         if FileManager.default.fileExists(atPath: dir) { try FileManager.default.removeItem(atPath: dir) }
     }
 
+    /// Forgets a file's cached thumbnails so they are made again from its new content. Called when Miles
+    /// rewrites a file (rotate, re-encode, undo). Derived data only; the file itself is not touched.
+    func invalidateThumbnails(fileID: Int64) throws {
+        try database.write { try $0.execute(sql: "DELETE FROM thumbnail WHERE fileID = ?", arguments: [fileID]) }
+        for size in ThumbnailSize.allCases { try? FileManager.default.removeItem(atPath: thumbnailPath(fileID: fileID, size: size)) }
+    }
+
     /// Removes size folders Miles no longer makes (512 and 128 were dropped to save disk space). Derived data only.
     public func removeObsoleteThumbnailSizes() {
         let keep = Set(ThumbnailSize.allCases.map { String($0.rawValue) })

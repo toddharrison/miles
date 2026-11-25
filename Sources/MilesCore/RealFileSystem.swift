@@ -157,14 +157,30 @@ public final class RealFileSystem: FileSystem, @unchecked Sendable {
     public func createFileExclusively(_ data: Data, at path: String) throws {
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard fd >= 0 else { throw map(errno, path) }
-        defer { close(fd) }
-        let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        guard written == data.count else { throw FileSystemError.other("short write to \(path)") }
+        var failure: FileSystemError?
+        data.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let n = write(fd, buffer.baseAddress! + offset, min(buffer.count - offset, 1 << 30))
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { failure = n < 0 ? map(errno, path) : .other("short write to \(path)"); return }
+                offset += n
+            }
+        }
+        // On disk before anyone relies on it: this is how new content is staged before it replaces a user's file.
+        if failure == nil, fsync(fd) != 0 { failure = map(errno, path) }
+        close(fd)
+        // O_EXCL means this call made the file, so an incomplete one is Miles' own to remove.
+        if let failure { unlink(path); throw failure }
     }
 
+    /// Removes one file, or one empty folder. Never recursive: a folder that still holds anything is refused, so
+    /// tidying Miles' own folders (the holdback keeps a user's originals) can never take a file with it.
     public func removeMilesOwnedFile(at path: String) throws {
-        do { try FileManager.default.removeItem(atPath: path) }
-        catch { throw wrap(error, path) }
+        var st = stat()
+        guard lstat(path, &st) == 0 else { throw map(errno, path) }
+        let isDirectory = (st.st_mode & S_IFMT) == S_IFDIR
+        guard (isDirectory ? rmdir(path) : unlink(path)) == 0 else { throw map(errno, path) }
     }
 
     private func map(_ code: Int32, _ path: String) -> FileSystemError {

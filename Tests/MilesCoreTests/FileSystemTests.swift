@@ -60,6 +60,29 @@ struct RealFileSystemTests {
         #expect(throws: FileSystemError.notFound(tmp.path + "/nope")) { try fs.metadata(at: tmp.path + "/nope") }
     }
 
+    /// The holdback holds a user's originals, and Miles tidies its empty folders. That tidy-up must be
+    /// unable to take a file with it, whatever a caller believed about the folder being empty.
+    @Test func removingAMilesOwnedFolderNeverTakesItsContentsWithIt() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let folder = tmp.path + "/batch"
+        try fs.createDirectory(at: folder)
+        try fs.createFileExclusively(Data("an original".utf8), at: folder + "/1-photo.jpg")
+        #expect(throws: FileSystemError.self) { try fs.removeMilesOwnedFile(at: folder) }
+        #expect(try fs.readFile(at: folder + "/1-photo.jpg") == Data("an original".utf8))
+
+        try fs.removeMilesOwnedFile(at: folder + "/1-photo.jpg")
+        try fs.removeMilesOwnedFile(at: folder)     // empty now, so it goes
+        #expect(!fs.exists(folder))
+        #expect(throws: FileSystemError.notFound(folder)) { try fs.removeMilesOwnedFile(at: folder) }
+    }
+
+    @Test func exclusiveCreateWritesEveryByte() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let big = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try fs.createFileExclusively(big, at: tmp.path + "/big.bin")
+        #expect(try fs.readFile(at: tmp.path + "/big.bin") == big)
+    }
+
     @Test func temporaryDirectoryIsLocalApfsAndNotSynced() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let volume = try #require(fs.volume(containing: tmp.path))

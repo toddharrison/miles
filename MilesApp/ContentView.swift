@@ -3,10 +3,15 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var model: AppModel
-    @State private var showingReview = false
+    @Environment(\.openWindow) private var openWindow
     @State private var showingAsk = false
     @State private var showingInspector = true
     @State private var showingTags = false
+    @State private var showingDuplicates = false
+    @State private var showingOperations = false
+    @State private var showingErrors = false
+    @State private var managedRootID: Int64?
+    @State private var showingMoveRename = false
     @State private var showingSaveSearch = false
     @State private var savedName = ""
 
@@ -18,8 +23,28 @@ struct ContentView: View {
             detail
         }
         .frame(minWidth: 760, minHeight: 480)
-        .sheet(isPresented: $showingReview) { ReviewQueueView(model: model).toolbar { ToolbarItem { Button("Done") { showingReview = false } } } }
         .sheet(isPresented: $showingAsk) { AskView(model: model) }
+        .sheet(isPresented: $showingDuplicates) {
+            if let library = model.library { DuplicatesView(model: model, library: library) { showingDuplicates = false } }
+        }
+        .sheet(isPresented: $showingErrors) {
+            if let library = model.library { ErrorsView(model: model, library: library) { showingErrors = false } }
+        }
+        .sheet(isPresented: $showingOperations) {
+            if let library = model.library { OperationsView(model: model, library: library) { showingOperations = false } }
+        }
+        .sheet(item: Binding(get: { managedRootID.map(RootSheetID.init) }, set: { managedRootID = $0?.id })) { item in
+            ManagedRootSheet(model: model, rootID: item.id) { managedRootID = nil }
+        }
+        .sheet(item: $model.pendingPreview) { preview in
+            ChangePreviewSheet(preview: preview) { changed in
+                model.pendingPreview = nil
+                if changed { model.filesChanged() }
+            }
+        }
+        .sheet(isPresented: $showingMoveRename) {
+            MoveRenameSheet(model: model, files: model.selectedFiles) { showingMoveRename = false }
+        }
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
         } message: {
@@ -117,20 +142,25 @@ struct ContentView: View {
                 Button("At or above \(Int(value * 100))%") { model.setAutoAccept(value, root: root.id) }
             }
         }
+        Button(root.isManaged ? "Managed Folder Settings…" : "Managed Mode…") { managedRootID = root.id }
         Divider()
         Button("Stop Indexing This Folder", role: .destructive) { model.removeRoot(root.id) }
     }
 
-    private enum SidebarItem: Hashable { case all, root(Int64), saved(Int64) }
+    private struct RootSheetID: Identifiable { let id: Int64 }
+
+    enum SidebarItem: Hashable { case all, root(Int64), folder(FolderRef), saved(Int64) }
 
     private var sidebarSelection: Binding<SidebarItem?> {
         Binding {
             if let saved = model.activeSaved { return .saved(saved.id) }
+            if let id = model.selectedRootID, let path = model.selectedFolderPath { return .folder(FolderRef(rootID: id, path: path)) }
             return model.selectedRootID.map { .root($0) } ?? .all
         } set: { item in
             switch item {
             case .saved(let id): if let saved = model.savedSearches.first(where: { $0.id == id }) { model.run(saved) }
             case .root(let id): model.selectRoot(id)
+            case .folder(let ref): model.selectFolder(ref)
             case .all, nil: model.selectRoot(nil)
             }
         }
@@ -201,7 +231,7 @@ struct ContentView: View {
                               thumbnailPath: { model.thumbnailPath(for: $0) }, ensureThumbnail: { await model.ensureThumbnail($0) },
                               selection: model.selectedFileIDs, onSelect: { model.selectedFileIDs = $0 },
                               onOpen: { model.open($0) }, onOpenSelection: { model.openSelection() },
-                              onReveal: { model.revealSelection() }, onQuickLook: { model.quickLookSelection() })
+                              onReveal: { model.revealSelection() }, onTrash: { model.trashSelection() }, onQuickLook: { model.quickLookSelection() })
                 Divider()
                 statusBar
             }
@@ -231,9 +261,30 @@ struct ContentView: View {
                     Button("Reveal in Finder", systemImage: "folder") { model.revealSelection() }
                         .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.selectedFileIDs.isEmpty)
                         .help("Show the selected files in Finder (⇧⌘R)")
+                    Button("Move to Trash", systemImage: "trash") { model.trashSelection() }
+                        .keyboardShortcut(.delete, modifiers: .command).disabled(model.selectedFileIDs.isEmpty)
+                        .help("Move the selected files to the Trash (⌘Delete). You see a preview first, and Undo from Operations puts them back")
+                    Button("Rotate Left", systemImage: "rotate.left") { model.rotateSelection(quarterTurnsClockwise: -1) }
+                        .keyboardShortcut("l", modifiers: [.command, .option]).disabled(model.selectedFileIDs.isEmpty)
+                        .help("Rotate the selected images left on disk (⌥⌘L). You see a preview first, and Undo restores the original")
+                    Button("Rotate Right", systemImage: "rotate.right") { model.rotateSelection(quarterTurnsClockwise: 1) }
+                        .keyboardShortcut("r", modifiers: [.command, .option]).disabled(model.selectedFileIDs.isEmpty)
+                        .help("Rotate the selected images right on disk (⌥⌘R). You see a preview first, and Undo restores the original")
+                    Button("Analyze Again", systemImage: "wand.and.sparkles") { model.reanalyzeSelection() }
+                        .disabled(model.selectedFileIDs.isEmpty)
+                        .help("Run tags and AI on the selected files again. New suggestions replace pending ones; your tags and choices stay")
                     Button("Quick Look", systemImage: "eye") { model.quickLookSelection() }
                         .keyboardShortcut("y").disabled(model.selectedFileIDs.isEmpty)
                         .help("Preview the selected files (Space or ⌘Y). Files not downloaded from iCloud are skipped")
+                }
+                ToolbarItemGroup {
+                    Button("Rename or Move", systemImage: "folder.badge.gearshape") { showingMoveRename = true }
+                        .disabled(!model.selectionIsManaged)
+                        .help("Rename or move the selected files. Only in managed folders; you see a preview first")
+                    Button("Duplicates", systemImage: "square.on.square") { showingDuplicates = true }
+                        .help("Find exact and similar copies, and choose what happens to them")
+                    Button("Operations", systemImage: "clock.arrow.circlepath") { showingOperations = true }
+                        .help("Changes Miles made to your files, with undo, and originals waiting in the holdback")
                 }
                 ToolbarItem {
                     Button("Save Search", systemImage: "bookmark") { savedName = ""; showingSaveSearch = true }
@@ -254,7 +305,7 @@ struct ContentView: View {
                         .help("Describe what you want in words; the on-device model writes the search for you to check")
                 }
                 ToolbarItem {
-                    Button("Review \(model.suggestionCount) Suggestions", systemImage: "checklist") { showingReview = true }
+                    Button("Review \(model.suggestionCount) Suggestions", systemImage: "checklist") { openWindow(id: "review") }
                         .badge(model.suggestionCount)
                         .disabled(model.suggestionCount == 0)
                         .help("Accept or reject tags the on-device AI suggested")
@@ -296,13 +347,23 @@ struct ContentView: View {
     /// Background tagging, AI and duplicate hashing, with pause and resume. A scan runs to completion once started.
     @ViewBuilder private var queueStatus: some View {
         let total = model.waitingJobs.values.reduce(0, +)
+        if model.failedJobCount > 0 {
+            Button("\(model.failedJobCount.formatted()) failed", systemImage: "exclamationmark.triangle") { showingErrors = true }
+                .buttonStyle(.link).font(.callout).foregroundStyle(.orange)
+                .help("Background work that failed, and why")
+        }
         if total > 0 || model.queuePaused {
             let parts = JobGroup.allCases.compactMap { group in
                 model.waitingJobs[group].map { "\($0.formatted()) \(group.rawValue)" }
             }
             Text((model.queuePaused ? "Paused: " : "Working: ") + (parts.isEmpty ? "nothing waiting" : parts.joined(separator: ", ")))
                 .foregroundStyle(.secondary).font(.callout)
-            if !model.queuePaused, let fraction = model.queueProgress {
+            if !model.queuePaused, let reason = model.queueWaitReason {
+                Text("waiting: \(reason)").foregroundStyle(.orange).font(.callout)
+                Button("Run Anyway") { model.runQueueAnyway() }
+                    .buttonStyle(.link).font(.callout)
+                    .help("Background work waits on battery power, Low Power Mode, a hot or busy Mac. This runs it now")
+            } else if !model.queuePaused, let fraction = model.queueProgress {
                 ProgressView(value: fraction).frame(width: 100)
                     .help("\(Int(fraction * 100))% of the current batch of background work")
             } else if !model.queuePaused && total > 0 {
@@ -347,9 +408,9 @@ private struct FolderTreeRow: View {
 
     var body: some View {
         if node.children.isEmpty {
-            row
+            row.tag(ContentView.SidebarItem.folder(node.ref))
         } else {
-            DisclosureGroup { ForEach(node.children) { FolderTreeRow(model: model, node: $0) } } label: { row }
+            DisclosureGroup { ForEach(node.children) { FolderTreeRow(model: model, node: $0) } } label: { row.tag(ContentView.SidebarItem.folder(node.ref)) }
         }
     }
 

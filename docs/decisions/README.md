@@ -39,3 +39,7 @@ What gets easier, what gets harder, and the costs we accept.
 - [0015](0015-ai-layers-and-fingerprints.md): AI layers, near-duplicate fingerprints and natural-language search
 - [0016](0016-single-thumbnail-size.md): One thumbnail size (256)
 - [0017](0017-folder-view-filter.md): Folder tree and folder view filter
+- [0018](0018-rotate-images-on-disk.md): Rotating images on disk
+- [0019](0019-face-recognition.md): Face recognition
+- [0020](0020-trash-from-duplicate-compare-and-errors.md): Trashing chosen files from the compare view and the errors list
+- [0021](0021-kept-copy-and-own-folders.md): Checking the kept copy, and keeping Miles' own folders out of the index (proposed)

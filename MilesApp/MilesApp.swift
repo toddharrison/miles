@@ -10,5 +10,10 @@ struct MilesApp: App {
         WindowGroup {
             ContentView(model: model)
         }
+        // A window rather than a sheet, so it can be resized and made full screen to see more tags at once.
+        Window("Review Suggestions", id: "review") {
+            ReviewQueueView(model: model)
+        }
+        .defaultSize(width: 1100, height: 760)
     }
 }

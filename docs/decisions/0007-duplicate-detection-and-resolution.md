@@ -1,6 +1,6 @@
 # 0007. Duplicate detection and resolution
 
-- Status: accepted, amended by [0015](0015-ai-layers-and-fingerprints.md) (difference hash, 6-bit threshold)
+- Status: accepted, amended by [0015](0015-ai-layers-and-fingerprints.md) (difference hash, 6-bit threshold) and [0020](0020-trash-from-duplicate-compare-and-errors.md) (the user may trash images of a near group after comparing them)
 - Date: 2026-11-06
 - Amends: [0001](0001-storage-model.md) (unmanaged roots are read-only except for explicit user-initiated actions)
 

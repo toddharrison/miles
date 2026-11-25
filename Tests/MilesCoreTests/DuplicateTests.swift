@@ -229,6 +229,30 @@ struct ResolutionTests {
         #expect(try e.library.backups().contains { $0.kind == .preBulk }, "a bulk action takes a safety snapshot first")
     }
 
+    @Test func trashingChosenFilesNeedsNoGroupJournalsThemAndUndoRestoresThem() async throws {
+        let e = try Env()
+        e.add("a.jpg", DuplicateTests.bytes("one", count: 80)); e.add("b.jpg", DuplicateTests.bytes("two", count: 90))
+        try e.env.scan()    // never hashed: a similar (not exact) pair has no recorded hash
+        let b = try e.id("b.jpg")
+        let plan = try e.library.planTrash(fileIDs: [b, b], fileSystem: e.fs)
+        #expect(plan.steps.count == 1 && plan.bytesFreed == 90 && e.fs.exists("/Fake/photos/b.jpg"))
+        let outcome = try e.library.applyTrash(plan, fileSystem: e.fs)
+        #expect(outcome.failures.isEmpty && !e.fs.exists("/Fake/photos/b.jpg") && e.fs.exists("/Fake/photos/a.jpg"))
+        let ops = try e.library.operations(batch: try #require(outcome.batch))
+        #expect(ops.count == 1 && ops[0].kind == .trash && ops[0].originalHash != nil)
+        _ = try e.library.undoBatch(try #require(outcome.batch), fileSystem: e.fs)
+        #expect(e.fs.exists("/Fake/photos/b.jpg"))
+    }
+
+    @Test func aTrashPlanSkipsPlaceholdersAndNeverTrashesTheFileReceivingTags() async throws {
+        let e = try Env()
+        e.add("a.jpg", DuplicateTests.bytes("one", count: 80)); e.add("cloud.jpg", DuplicateTests.bytes("two", count: 90), dataless: true)
+        try e.env.scan()
+        let plan = try e.library.planTrash(fileIDs: [try e.id("cloud.jpg")], fileSystem: e.fs)
+        #expect(plan.isEmpty && plan.skipped.count == 1)
+        #expect(throws: OperationError.self) { try e.library.planTrash(fileIDs: [try e.id("a.jpg")], mergeTagsInto: try e.id("a.jpg"), fileSystem: e.fs) }
+    }
+
     @Test func undoPutsEverythingBackAndTagsSurvive() async throws {
         let e = try await trio()
         let b = try e.id("sub/b.jpg")
@@ -276,6 +300,64 @@ struct ResolutionTests {
         #expect(outcome.failures.first?.reason.contains("no longer matches") == true)
         #expect(e.fs.exists("/Fake/photos/sub/b.jpg"))
         #expect(!e.fs.exists("/Fake/photos/sub/c.jpg"), "the other copy was still resolved")
+    }
+
+    // MARK: The copy to keep
+
+    @Test func nothingIsTrashedWhenTheCopyToKeepHasGone() async throws {
+        let e = try await trio()
+        let plan = try e.library.planResolution(groupID: try e.group(containing: "a.jpg").id, action: .trash, keep: try e.id("a.jpg"), fileSystem: e.fs)
+        e.fs.removeItem("/Fake/photos/a.jpg")   // removed outside Miles after the preview, before any scan noticed
+        #expect(throws: OperationError.self) { try e.library.applyResolution(plan, fileSystem: e.fs) }
+        #expect(e.fs.exists("/Fake/photos/sub/b.jpg") && e.fs.exists("/Fake/photos/sub/c.jpg"), "the last copies must not go to the Trash")
+        #expect(try e.library.operations().isEmpty)
+    }
+
+    @Test func nothingIsTrashedWhenTheCopyToKeepWasEdited() async throws {
+        let e = try await trio()
+        let plan = try e.library.planResolution(groupID: try e.group(containing: "a.jpg").id, action: .trash, keep: try e.id("a.jpg"), fileSystem: e.fs)
+        // Same size, same time, different bytes: the kept "copy" is no longer a copy.
+        e.fs.overwrite("/Fake/photos/a.jpg", with: DuplicateTests.bytes("diff!", count: 80), modified: Date(timeIntervalSince1970: 0))
+        #expect(throws: OperationError.self) { try e.library.applyResolution(plan, fileSystem: e.fs) }
+        #expect(e.fs.exists("/Fake/photos/sub/b.jpg") && e.fs.exists("/Fake/photos/sub/c.jpg"))
+        #expect(try e.library.operations().isEmpty)
+    }
+
+    @Test func aPreviewRefusesACopyToKeepThatIsNotOnDisk() async throws {
+        let e = try await trio()
+        e.fs.removeItem("/Fake/photos/a.jpg")
+        #expect(throws: OperationError.self) {
+            try e.library.planResolution(groupID: try e.group(containing: "a.jpg").id, action: .trash, keep: try e.id("a.jpg"), fileSystem: e.fs)
+        }
+    }
+
+    @Test func aTrashPlanThatKeepsAFileRefusesWhenThatFileHasGoneOrChanged() async throws {
+        let e = try Env()
+        e.add("a.jpg", DuplicateTests.bytes("one", count: 80)); e.add("b.jpg", DuplicateTests.bytes("two", count: 90))
+        try e.env.scan()    // a similar pair: neither has a recorded hash
+        let a = try e.id("a.jpg"), b = try e.id("b.jpg")
+        #expect(throws: OperationError.self) { try e.library.planTrash(fileIDs: [a, b], keeping: a, fileSystem: e.fs) }
+
+        let plan = try e.library.planTrash(fileIDs: [b], keeping: a, fileSystem: e.fs)
+        #expect(plan.keepFileID == a && plan.steps.map(\.fileID) == [b])
+        e.fs.overwrite("/Fake/photos/a.jpg", with: DuplicateTests.bytes("edited", count: 70), modified: Date(timeIntervalSince1970: 9))
+        #expect(throws: OperationError.self) { try e.library.applyTrash(plan, fileSystem: e.fs) }
+        #expect(e.fs.exists("/Fake/photos/b.jpg"))
+
+        try e.env.scan()    // the index catches up with the edit, so the user's choice can be previewed again
+        e.fs.removeItem("/Fake/photos/a.jpg")
+        #expect(throws: OperationError.self) { try e.library.planTrash(fileIDs: [b], keeping: a, fileSystem: e.fs) }
+        #expect(e.fs.exists("/Fake/photos/b.jpg"))
+        #expect(try e.library.operations().isEmpty)
+    }
+
+    @Test func aTrashPlanThatKeepsAFileStillWorksWhenThatFileIsUntouched() async throws {
+        let e = try Env()
+        e.add("a.jpg", DuplicateTests.bytes("one", count: 80)); e.add("b.jpg", DuplicateTests.bytes("two", count: 90))
+        try e.env.scan()
+        let plan = try e.library.planTrash(fileIDs: [try e.id("b.jpg")], keeping: try e.id("a.jpg"), fileSystem: e.fs)
+        let outcome = try e.library.applyTrash(plan, fileSystem: e.fs)
+        #expect(outcome.failures.isEmpty && !e.fs.exists("/Fake/photos/b.jpg") && e.fs.exists("/Fake/photos/a.jpg"))
     }
 
     @Test func aPlaceholderIsSkippedInThePreview() async throws {

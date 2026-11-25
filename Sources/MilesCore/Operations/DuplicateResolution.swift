@@ -65,6 +65,7 @@ extension Library {
         guard let file = try file(id: keep), (try? absolutePath(of: file, fileSystem: fs)) != nil else {
             throw OperationError.refused("the drive holding the copy to keep is not available")
         }
+        try verifyKeptCopy(id: keep, check: .metadata, fileSystem: fs)
 
         var steps: [PlannedStep] = []
         var skipped: [(fileID: Int64, path: String, reason: String)] = []
@@ -100,9 +101,10 @@ extension Library {
                               skipped: skipped, tagsToMerge: tags)
     }
 
-    /// Runs a previewed plan. Every file is verified again just before it is touched (local, unchanged, same
-    /// content hash). Each copy succeeds or fails on its own; a failure never stops the others, and anything
-    /// that changed a file is journaled first and can be undone with the returned batch.
+    /// Runs a previewed plan. The copy to keep is verified first (on disk, unchanged, same content hash), and
+    /// nothing is touched if it fails. Then every other file is verified just before it is touched. Each copy
+    /// succeeds or fails on its own; a failure never stops the others, and anything that changed a file is
+    /// journaled first and can be undone with the returned batch.
     public func applyResolution(_ plan: ResolutionPlan, fileSystem fs: FileSystem, now: Date = Date()) throws -> ResolutionOutcome {
         var outcome = ResolutionOutcome()
         if plan.action == .keepAll {
@@ -114,6 +116,8 @@ extension Library {
             throw OperationError.refused("the group changed since the preview; preview it again")
         }
         guard !plan.steps.isEmpty else { return outcome }
+        // The extras are only expendable while the kept copy is intact: it is read again before any of them goes.
+        try verifyKeptCopy(id: keep, check: .content, fileSystem: fs)
         // A plan may be stale: only copies that are still in the group are touched, and never the kept one.
         let members = Set(group.members.map(\.id))
         let steps = plan.steps.filter { $0.fileID != keep && members.contains($0.fileID) }

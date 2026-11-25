@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-06
+- Amended by: [0018](0018-rotate-images-on-disk.md) (rotation reuses this holdback and journal, in any root)
 - Amends: [0004](0004-managed-root-operations.md) (the rule that Miles never rewrites file contents)
 
 ## Context

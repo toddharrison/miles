@@ -107,10 +107,13 @@ public final class IndexCoordinator: @unchecked Sendable {
 
     @discardableResult
     private func flushLocked() -> [(rootID: Int64, scope: ScanScope)] {
-        let batch: [String: Bool] = lock.withLock {
+        let recorded: [String: Bool] = lock.withLock {
             defer { pending = [:]; flushScheduled = false }
             return pending
         }
+        // Miles' own writes (the database, thumbnails) are not changes to the user's files. Scanning for them
+        // would write the database again and never stop.
+        let batch = recorded.filter { !library.isInsideOwnFolder($0.key) }
         guard !batch.isEmpty, let roots = try? library.roots() else { return [] }
         let located = roots.compactMap { root in root.location.resolve(fileSystem: fs).map { (root.id, $0) } }
         let plan = Self.plan(batch, roots: located, fileSystem: fs)

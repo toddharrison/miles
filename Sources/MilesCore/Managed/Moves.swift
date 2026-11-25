@@ -84,6 +84,9 @@ extension Library {
             var isExcluded = Exclusions.isIgnoredFileName(parts.last ?? "")
             for i in parts.indices where excluded.excludes(name: parts[i], relativePath: parts[...i].joined(separator: "/")) { isExcluded = true }
             guard !isExcluded else { skip("the destination is excluded from the index"); continue }
+            guard !Self.passesThroughSymlink(base: base, relativePath: relative, fileSystem: fs) else {
+                skip("the destination passes through a symbolic link, which Miles does not follow"); continue
+            }
             guard file.missingSince == nil, file.icloudStatus == "local" else { skip("not downloaded or missing"); continue }
             guard let live = try? fs.metadata(at: from), !live.isDirectory, !live.isSymlink, !live.isDataless,
                   live.size == file.size, abs(live.modified.timeIntervalSince(file.modified)) < 0.01 else { skip("changed or gone since it was indexed; scan again"); continue }
@@ -102,6 +105,18 @@ extension Library {
         }
         let folder = (file.relativePath as NSString).deletingLastPathComponent
         return try planMoves([MoveRequest(fileID: fileID, toRelativePath: folder.isEmpty ? newName : folder + "/" + newName)], fileSystem: fs)
+    }
+
+    /// True if a folder on the way to `relativePath` under `base` is a symbolic link. A move through one would
+    /// land wherever the link points, possibly outside every root, and the scanner (which never follows links)
+    /// would lose the file.
+    static func passesThroughSymlink(base: String, relativePath: String, fileSystem fs: FileSystem) -> Bool {
+        var folder = base == "/" ? "" : base
+        for part in relativePath.split(separator: "/").dropLast() {
+            folder += "/" + part
+            if (try? fs.metadata(at: folder))?.isSymlink == true { return true }
+        }
+        return false
     }
 
     /// Normalises a relative path, or nil if it is empty, absolute, or climbs out of the root.
@@ -145,6 +160,10 @@ extension Library {
             throw OperationError.refused("\(current) is missing, not downloaded or changed since it was indexed; scan again")
         }
         guard !fs.exists(step.toPath) else { throw OperationError.refused("\(step.toPath) already exists") }
+        guard let base = try managedRoot(step.toRootID).location.resolve(fileSystem: fs),
+              !Self.passesThroughSymlink(base: base, relativePath: step.toRelativePath, fileSystem: fs) else {
+            throw OperationError.refused("\(step.toPath) passes through a symbolic link, or its drive is not available")
+        }
         try fs.createDirectory(at: (step.toPath as NSString).deletingLastPathComponent)   // new folders stay if this is undone
 
         let opID = try insertOperation(kind: step.kind, batch: batch, fileID: file.id, from: current, to: step.toPath, hash: nil, now: now)

@@ -4,7 +4,7 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 **How to use this file:** it lists only work that is not done. Work top to bottom. Tick a box only when the task is done and its tests pass, and remove it (with its notes) once it has landed and the README covers it. When a task changes a decision, write or supersede an ADR first. Update the README, [DATA-MODEL.md](DATA-MODEL.md) and this file in the same commit as the code they describe.
 
-**Status:** design complete (ADRs 0001–0017). Steps 0 to 9 and section A are implemented and removed from this file. What remains is below, mostly app UI.
+**Status:** design complete (ADRs 0001–0020; 0021 is proposed and implemented, awaiting acceptance). Steps 0 to 9 and sections A and B (except per-folder managed mode) are implemented and removed from this file. What remains is below, mostly app UI.
 
 ## Modules
 
@@ -17,14 +17,10 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 ## Remaining work
 
-Reviewed against the code on 2026-11-06. The library (`MilesCore`, `MilesAI`) and `miles-cli` cover every capability in the README. The main gap is the app: `MilesApp` is about 900 lines and covers daily use (browse, search, tag, saved searches, file actions, progress) but not the operations in B and C, which are reachable only from the CLI. Work in the order below; each group is independently shippable. Add or amend an ADR first for anything that changes a decision.
+Reviewed against the code on 2026-11-06. The library (`MilesCore`, `MilesAI`) and `miles-cli` cover every capability in the README. The main gap is the app: `MilesApp` is about 900 lines and covers daily use (browse, search, tag, saved searches, file actions, progress) but not the setup and safety work in C, which is reachable only from the CLI. Work in the order below; each group is independently shippable. Add or amend an ADR first for anything that changes a decision.
 
 ### B. App: operations that change files
-- [ ] Duplicates view: exact groups and `dup:near` suggestions, preview, choose Trash, clone or keep each time, optional tag merge
-- [ ] Operations journal view with undo per batch, and the holdback list with early release
 - [ ] Per-folder managed mode: mark a subfolder managed inside an unmanaged root (needs an ADR amending 0001 and 0004; `addRoot` refuses nested roots today). The folder tree and its view filter are done (ADR 0017)
-- [ ] Managed roots: toggle managed mode, move and rename with preview, standardization rule editor and preview
-- [ ] Preview sheet shared by all bulk actions (counts, skips with reasons, bytes saved) before apply
 
 ### C. App: setup and safety
 - [ ] Backup: show last snapshot, back up now, restore from a list (restore needs the library closed)
@@ -43,15 +39,16 @@ Reviewed against the code on 2026-11-06. The library (`MilesCore`, `MilesAI`) an
 - [ ] Stable duplicate group ids across a refresh
 - [ ] Near-duplicate matching robust to crops and rotation; bounded worst case for large similar-hash buckets
 - [ ] Decide whether undoing a duplicate resolution should also undo its tag merge (ADR if yes)
+- [ ] Skip other registered libraries' folders inside a root. Only the open library's own folder and the holdback are skipped today (ADR 0021); the scanner does not see the registry
 
 ### E. Deferred past v1 (ADRs already say so)
 - [ ] OCR and document text stored and searched
 - [ ] Embeddings, semantic search and `similar:` (ADR 0003, 0009)
 - [ ] MLX and Ollama providers behind the provider protocol
-- [ ] Face identification (separate decision, ADR 0010)
+- [ ] Face recognition ([ADR 0019](decisions/0019-face-recognition.md), accepted). The evaluation gate is built: `miles-cli faces eval <folder> [--export <dir>]` (stores nothing). Next: run it on a folder of real photos and judge the clusters; only if they are useful build the `face` and `person` tables, the `detect-faces` job, per-root opt-in, review queue entries and the People view. If not, supersede with a dedicated embedding provider
 
 ### F. Verification and release
-- [ ] UI-level checks for the app (grid, review sheet, Ask sheet, takeover and fetch prompts); today it is build- and launch-checked only
+- [ ] UI-level checks for the app (grid, review sheet, Ask sheet, takeover and fetch prompts, and the duplicates, operations, managed-root and preview sheets); today it is build- and launch-checked only
 - [ ] Full Disk Access and file-event handling on a real home directory
 - [ ] iCloud placeholders: how evicted files report size and status in practice (tests use the fake filesystem)
 - [ ] Code signing, notarization and Gatekeeper behaviour of an app copy opened from a drive on another Mac
