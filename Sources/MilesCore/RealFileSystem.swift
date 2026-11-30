@@ -126,7 +126,10 @@ public final class RealFileSystem: FileSystem, @unchecked Sendable {
             fileID: UInt64(st.st_ino),
             isDataless: isDataless,
             isSymlink: (st.st_mode & S_IFMT) == S_IFLNK,
-            isPackage: isPackage
+            isPackage: isPackage,
+            // Zero (or before 1970) means the filesystem keeps no birth time, as on exFAT or some network shares.
+            created: st.st_birthtimespec.tv_sec > 0
+                ? Date(timeIntervalSince1970: TimeInterval(st.st_birthtimespec.tv_sec) + TimeInterval(st.st_birthtimespec.tv_nsec) / 1e9) : nil
         )
     }
 

@@ -16,7 +16,7 @@ Xcode project plus a local Swift package: `MilesCore` (logic, no SwiftUI or AppK
 - Every change to a file is written to the `operation` journal before it runs, and is undoable until its holdback is released. A file is re-verified (local, unchanged, same content hash) just before Miles acts on it.
 - When copies are trashed in favour of one the user keeps, the kept copy is verified first (on disk, unchanged, same content). If it fails, nothing is trashed (ADR 0021).
 - Indexing and thumbnail generation never download an iCloud file. Nor does any preview or operation: a file that is not local on disk, whatever the index says, is skipped.
-- Miles' own folders (the library folder, the holdback) are never indexed, even inside a root, and a root is never one of them (ADR 0021).
+- Miles' own folders (the library folder, the holdback, and other registered libraries' folders) are never indexed, even inside a root, and a root is never one of them (ADR 0021, IDX-8).
 - Miles removes its own files one at a time, never a folder with contents.
 
 **Data (ADR 0002, 0005, 0012)**

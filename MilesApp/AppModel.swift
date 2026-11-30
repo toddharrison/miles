@@ -139,6 +139,7 @@ final class AppModel {
             registry.register(found, name: url.lastPathComponent)
             try found.close()
             libraries = registry.libraries
+            library?.skipLibraries(in: registry, fileSystem: fileSystem)
             show(Notice(message: "Added \(url.lastPathComponent). Choose it from the library menu to open it."))
         } catch {
             fail("add the library", error)
@@ -324,6 +325,8 @@ final class AppModel {
             openLibrary(id)
         } else if library != nil {
             reloadRoots()
+            // A library on the drive that just appeared is skipped from now on (IDX-8).
+            library?.skipLibraries(in: registry, fileSystem: fileSystem)
             try? indexer?.refreshWatches()
             if roots.contains(where: { $0.location.resolve(fileSystem: fileSystem) != nil }) { scan() }
         }
@@ -372,6 +375,7 @@ final class AppModel {
             startIndexing(for: opened)
             duplicates = DuplicatesModel(library: opened, fileSystem: fileSystem)
             reloadBackups()
+            opened.skipLibraries(in: registry, fileSystem: fileSystem)
         } catch {
             fail("open the library", error)
         }
@@ -414,6 +418,7 @@ final class AppModel {
             startIndexing(for: created)
             duplicates = DuplicatesModel(library: created, fileSystem: fileSystem)
             reloadBackups()
+            created.skipLibraries(in: registry, fileSystem: fileSystem)
         } catch {
             fail("create the library", error)
         }
@@ -570,6 +575,7 @@ final class AppModel {
         }
         registry.unregister(record.id)
         libraries = registry.libraries
+        library?.skipLibraries(in: registry, fileSystem: fileSystem)
         if wasOpen, let next = registry.defaultLibraryID { openLibrary(next) }
     }
 

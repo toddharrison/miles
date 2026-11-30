@@ -14,6 +14,8 @@ struct ThumbnailGrid: NSViewRepresentable {
         static var separator: MenuEntry { MenuEntry(title: "", action: nil) }
     }
 
+    static let renderer = StandardThumbnailRenderer()
+
     var files: [IndexedFile]
     var generation: Int
     /// The thumbnail's side in points, 64 to 256 (thumbnails are made at 256, ADR 0016).
@@ -293,7 +295,8 @@ final class GridItem: NSCollectionViewItem {
             return
         }
         let id = file.id
-        let canRender = !notOnDisk && file.kind == "image"
+        // Images, video and documents get thumbnails (VIEW-3); other kinds keep their icon.
+        let canRender = !notOnDisk && ThumbnailGrid.renderer.canRender(kind: file.kind)
         loadTask?.cancel()
         loadTask = Task { [weak self] in
             func read() async -> Data? { await Task.detached(priority: .utility) { try? Data(contentsOf: URL(fileURLWithPath: path)) }.value }

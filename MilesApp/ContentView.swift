@@ -319,7 +319,7 @@ struct ContentView: View {
     private var sortMenu: some View {
         Menu {
             Picker("Sort By", selection: Binding(get: { model.currentSort?.key }, set: { key in
-                model.setSort(key.map { QuerySort(key: $0, descending: $0 == .random ? false : (model.currentSort?.descending ?? ($0 == .date || $0 == .size))) })
+                model.setSort(key.map { QuerySort(key: $0, descending: $0 == .random ? false : (model.currentSort?.descending ?? ($0 == .date || $0 == .created || $0 == .size))) })
             })) {
                 Text("Folder Order").tag(QuerySort.Key?.none)
                 ForEach(ContentView.sortKeys, id: \.self) { key in Text(ContentView.sortName(key)).tag(QuerySort.Key?.some(key)) }
@@ -335,8 +335,7 @@ struct ContentView: View {
         .help("Sort the files. This adds a sort: term to the search")
     }
 
-    /// `created` waits for creation dates to be indexed (IDX-9).
-    static let sortKeys: [QuerySort.Key] = [.name, .date, .size, .kind, .path, .random]
+    static let sortKeys: [QuerySort.Key] = [.name, .date, .created, .size, .kind, .path, .random]
 
     static func sortName(_ key: QuerySort.Key) -> String {
         switch key {

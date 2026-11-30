@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import GRDB
 @testable import MilesCore
 
 @Suite("Scanner")
@@ -133,6 +134,78 @@ struct ScannerTests {
         #expect(try env.library.roots().first?.exclusions == ["node_modules", "raw/old"])
         try env.scan()
         #expect(try env.paths() == ["keep.txt", "raw/new/z.cr2"])
+    }
+
+    // MARK: Other libraries' folders (IDX-8)
+
+    @Test func otherRegisteredLibrariesFoldersInsideARootAreNotIndexed() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Other Library/library.sqlite", size: 1)
+        env.fs.addFile("/Fake/photos/Other Library/thumbnails/256/1.jpg", size: 1)
+        env.fs.addFile("/Fake/photos/a.jpg", size: 1)
+        let registry = LibraryRegistry(preferences: InMemoryPreferences())
+        registry.register(LibraryRecord(id: UUID(), name: "Other", location: VolumeLocation(volumeID: "BOOT", relativePath: "Fake/photos/Other Library")))
+        registry.register(env.library, name: "This one")                     // its own folder is skipped anyway
+        try env.scan()
+        #expect(try env.paths().count == 3, "not skipped until the library knows the registry")
+
+        env.library.skipLibraries(in: registry, fileSystem: env.fs)
+        #expect(env.library.otherLibraryFolders == ["/Fake/photos/Other Library"])
+        let result = try env.scan()
+        #expect(result.markedMissing == 2)
+        #expect(try env.paths() == ["a.jpg"])
+        // Their writes are not changes to the user's files, so events inside them start no scan.
+        #expect(env.library.isInsideOwnFolder("/Fake/photos/Other Library/library.sqlite-wal"))
+        #expect(try env.scan(.subtree("Other Library/library.sqlite")).added == 0)
+    }
+
+    @Test func aLibraryOnADriveThatIsNotConnectedIsSimplyNotSkipped() throws {
+        let env = try Env(); defer { env.close() }
+        let registry = LibraryRegistry(preferences: InMemoryPreferences())
+        registry.register(LibraryRecord(id: UUID(), name: "Away", location: VolumeLocation(volumeID: "GONE", relativePath: "Lib")))
+        env.library.skipLibraries(in: registry, fileSystem: env.fs)
+        #expect(env.library.otherLibraryFolders.isEmpty)
+    }
+
+    // MARK: Creation dates (IDX-9)
+
+    @Test func creationDatesAreIndexedAndFilledInForRowsIndexedBefore() throws {
+        let env = try Env(); defer { env.close() }
+        let born = Date(timeIntervalSince1970: 1_600_000_000)
+        env.fs.addFile("/Fake/photos/a.jpg", size: 1, created: born)
+        env.fs.addFile("/Fake/photos/b.jpg", size: 1)                       // the filesystem gives no creation date
+        try env.scan()
+        let files = try env.library.files(rootID: env.rootID)
+        #expect(files.first { $0.relativePath == "a.jpg" }?.created == born)
+        #expect(files.first { $0.relativePath == "b.jpg" }?.created == nil)
+
+        // A row indexed before creation dates were (null) gets one from the next scan, and keeps its hashes.
+        try env.library.database.write { db in
+            try db.execute(sql: "UPDATE file SET created = NULL, fullHash = X'01' WHERE relativePath = 'a.jpg'")
+        }
+        let result = try env.scan()
+        #expect(result.updated == 1)
+        let a = try #require(try env.library.files(rootID: env.rootID).first { $0.relativePath == "a.jpg" })
+        #expect(a.created == born)
+        let hash = try env.library.database.read { try Data.fetchOne($0, sql: "SELECT fullHash FROM file WHERE id = ?", arguments: [a.id]) }
+        #expect(hash == Data([1]))
+        #expect(try env.scan().hasChanges == false)
+    }
+
+    @Test func createdFiltersAndSortsWithUnknownDatesLast() throws {
+        let env = try Env(); defer { env.close() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 12))! }
+        env.fs.addFile("/Fake/photos/old.jpg", size: 1, created: day(2020, 3, 1))
+        env.fs.addFile("/Fake/photos/new.jpg", size: 1, created: day(2024, 5, 3))
+        env.fs.addFile("/Fake/photos/unknown.jpg", size: 1)
+        try env.scan()
+        func names(_ q: String) throws -> [String] { try env.library.search(q).map(\.relativePath) }
+        #expect(try names("created:2024") == ["new.jpg"])
+        #expect(try names("created:2020-03") == ["old.jpg"])
+        #expect(try names("sort:created") == ["old.jpg", "new.jpg", "unknown.jpg"])
+        #expect(try names("sort:-created") == ["new.jpg", "old.jpg", "unknown.jpg"])
     }
 
     // MARK: Scan defaults (ADR 0022)

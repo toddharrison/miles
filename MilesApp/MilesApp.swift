@@ -52,7 +52,7 @@ struct MilesCommands: Commands {
                 Button("Folder Order") { model.setSort(nil) }
                 ForEach(ContentView.sortKeys, id: \.self) { key in
                     Button(ContentView.sortName(key)) {
-                        model.setSort(QuerySort(key: key, descending: key == .date || key == .size))
+                        model.setSort(QuerySort(key: key, descending: key == .date || key == .created || key == .size))
                     }
                 }
             }

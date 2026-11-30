@@ -333,13 +333,6 @@ struct SearchTests {
         #expect(try e.library.search("sort:size", limit: 2, offset: 5).count == 1)
     }
 
-    @Test func unsupportedFiltersFailClearly() throws {
-        let e = try Env(Self.sample)
-        for q in ["created:2024", "sort:created", "cat created:2024"] {
-            #expect(throws: QueryError.self, "\(q)") { try e.library.search(q) }
-        }
-    }
-
     @Test func malformedQueryNeverFallsBackToTextSearch() throws {
         let e = try Env(Self.sample)
         #expect(throws: QueryError.self) { try e.library.search("(beach") }

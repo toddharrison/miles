@@ -87,6 +87,7 @@ private struct ExistingRow {
     var volumeID: String
     var icloudStatus: String
     var isFolder: Bool
+    var created: Date?
 }
 
 private final class RootScan {
@@ -301,13 +302,14 @@ private final class RootScan {
             var args: [DatabaseValueConvertible] = [rootID]
             args.append(contentsOf: chunk.map(\.relativePath))
             let rows = try Row.fetchAll(db, sql: """
-                SELECT id, relativePath, size, modified, fileID, volumeID, icloudStatus, isFolder
+                SELECT id, relativePath, size, modified, fileID, volumeID, icloudStatus, isFolder, created
                 FROM file WHERE rootID = ? AND relativePath IN (\(marks))
                 """, arguments: StatementArguments(args))
             for row in rows {
                 existing[row["relativePath"]] = ExistingRow(
                     id: row["id"], size: row["size"], modified: row["modified"],
-                    fileID: row["fileID"], volumeID: row["volumeID"], icloudStatus: row["icloudStatus"], isFolder: row["isFolder"])
+                    fileID: row["fileID"], volumeID: row["volumeID"], icloudStatus: row["icloudStatus"], isFolder: row["isFolder"],
+                    created: row["created"])
             }
         }
 
@@ -321,7 +323,10 @@ private final class RootScan {
                 let sameContent = row.size == entry.meta.size
                     && abs(row.modified.timeIntervalSince(entry.meta.modified)) < 0.002
                     && row.fileID == fileID && row.volumeID == entry.meta.volumeID
-                if sameContent && row.icloudStatus == status && row.isFolder == entry.isFolder {
+                // A row indexed before creation dates were gets one now, without counting as changed content.
+                let sameCreated = row.created == nil ? entry.meta.created == nil
+                    : entry.meta.created.map { abs($0.timeIntervalSince(row.created!)) < 0.002 } ?? false
+                if sameContent && row.icloudStatus == status && row.isFolder == entry.isFolder && sameCreated {
                     unchangedIDs.append(row.id)
                     result.unchanged += 1
                 } else {
@@ -335,21 +340,21 @@ private final class RootScan {
             if mayHaveCandidates, let moved = try rematch(db, entry: entry) {
                 try db.execute(sql: """
                     UPDATE file SET rootID = ?, relativePath = ?, volumeID = ?, fileID = ?, size = ?, modified = ?, kind = ?,
-                        icloudStatus = ?, isFolder = ?, lastSeen = ?, missingSince = NULL,
+                        icloudStatus = ?, isFolder = ?, created = ?, lastSeen = ?, missingSince = NULL,
                         partialHash = CASE WHEN ? THEN partialHash END, fullHash = CASE WHEN ? THEN fullHash END
                     WHERE id = ?
                     """, arguments: [rootID, entry.relativePath, entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified,
-                                     kind, status, entry.isFolder, start, moved.contentUnchanged && !entry.isFolder,
+                                     kind, status, entry.isFolder, entry.meta.created, start, moved.contentUnchanged && !entry.isFolder,
                                      moved.contentUnchanged && !entry.isFolder, moved.id])
                 result.moved += 1
                 continue
             }
 
             try db.execute(sql: """
-                INSERT INTO file (rootID, relativePath, volumeID, fileID, size, modified, kind, icloudStatus, isFolder, firstSeen, lastSeen)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO file (rootID, relativePath, volumeID, fileID, size, modified, kind, icloudStatus, isFolder, created, firstSeen, lastSeen)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [rootID, entry.relativePath, entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified,
-                                 kind, status, entry.isFolder, start, start])
+                                 kind, status, entry.isFolder, entry.meta.created, start, start])
             result.added += 1
         }
 
@@ -366,12 +371,12 @@ private final class RootScan {
     private func updateRow(_ db: Database, id: Int64, entry: PendingEntry, kind: String, status: String,
                            fileID: Int64, clearHashes: Bool) throws {
         try db.execute(sql: """
-            UPDATE file SET volumeID = ?, fileID = ?, size = ?, modified = ?, kind = ?, icloudStatus = ?, isFolder = ?,
+            UPDATE file SET volumeID = ?, fileID = ?, size = ?, modified = ?, kind = ?, icloudStatus = ?, isFolder = ?, created = ?,
                 lastSeen = ?, missingSince = NULL,
                 partialHash = CASE WHEN ? THEN NULL ELSE partialHash END,
                 fullHash = CASE WHEN ? THEN NULL ELSE fullHash END
             WHERE id = ?
-            """, arguments: [entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified, kind, status, entry.isFolder, start,
+            """, arguments: [entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified, kind, status, entry.isFolder, entry.meta.created, start,
                              clearHashes, clearHashes, id])
     }
 

@@ -5,7 +5,7 @@ import GRDB
 enum LibraryDatabase {
     /// Highest schema version this build understands. Bump with every migration added below,
     /// and add the migration. An older app refuses a database with a higher version (ADR 0012).
-    static let currentSchemaVersion = 9
+    static let currentSchemaVersion = 10
 
     static let metaSchemaVersionKey = "schema_version"
     static let metaLibraryIDKey = "library_id"
@@ -305,6 +305,12 @@ enum LibraryDatabase {
         migrator.registerMigration("v9-folder-items") { db in
             // IDX-14: folders the user marked "treat as one item", as patterns (JSON array, see `FolderItemRules`).
             try db.alter(table: "root") { t in t.add(column: "folderItems", .text).notNull().defaults(to: "[]") }
+        }
+
+        migrator.registerMigration("v10-created") { db in
+            // IDX-9: creation date, when the filesystem records one. Filled in by the next scan for existing rows.
+            try db.alter(table: "file") { t in t.add(column: "created", .datetime) }
+            try db.create(index: "file_on_created", on: "file", columns: ["created"])
         }
 
         return migrator

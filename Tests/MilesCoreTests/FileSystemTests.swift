@@ -61,6 +61,7 @@ struct RealFileSystemTests {
 
         let meta = try fs.metadata(at: file)
         #expect(meta.size == 5)
+        #expect(meta.created.map { abs($0.timeIntervalSinceNow) < 600 } == true, "APFS records when a file was created")
         #expect(!meta.isDirectory)
         #expect(!meta.isDataless)
         #expect(try fs.metadata(at: tmp.path).isDirectory)

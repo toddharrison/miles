@@ -53,12 +53,12 @@ extension Library {
         }
     }
 
-    /// Local images with no thumbnail, or one made from an older version of the file.
+    /// Local images, video and documents (VIEW-3) with no thumbnail, or one made from an older version of the file.
     func filesNeedingThumbnails(rootID: Int64?, limit: Int?) throws -> [Int64] {
         try database.read { db in
             var sql = """
                 SELECT f.id FROM file f LEFT JOIN thumbnail t ON t.fileID = f.id
-                WHERE f.kind = 'image' AND f.missingSince IS NULL AND f.icloudStatus = 'local'
+                WHERE f.kind IN ('image', 'video', 'document', 'text') AND f.missingSince IS NULL AND f.icloudStatus = 'local'
                   AND (t.fileID IS NULL OR t.sourceSize <> f.size OR t.sourceModified <> f.modified)
                 """
             var args: [DatabaseValueConvertible] = []
@@ -82,11 +82,11 @@ extension Library {
     }
 
     /// The `file` columns `indexedFile` reads.
-    static let indexedFileColumns = "id, rootID, relativePath, size, modified, kind, icloudStatus, missingSince, isFolder"
+    static let indexedFileColumns = "id, rootID, relativePath, size, modified, kind, icloudStatus, missingSince, isFolder, created"
 
     static func indexedFile(_ row: Row) -> IndexedFile {
         IndexedFile(id: row["id"], rootID: row["rootID"], relativePath: row["relativePath"], size: row["size"],
                     modified: row["modified"], kind: row["kind"], icloudStatus: row["icloudStatus"], missingSince: row["missingSince"],
-                    isFolder: row["isFolder"] ?? false)
+                    isFolder: row["isFolder"] ?? false, created: row["created"])
     }
 }

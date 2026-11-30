@@ -45,3 +45,4 @@ What gets easier, what gets harder, and the costs we accept.
 - [0021](0021-kept-copy-and-own-folders.md): Checking the kept copy, and keeping Miles' own folders out of the index (proposed)
 - [0022](0022-scan-defaults-and-folders-as-one-item.md): Scan defaults: hidden folders, apps, packages, and folders as one item
 - [0023](0023-confirmation-by-risk.md): Confirmation by what can be lost: small undoable actions apply at once, with Undo
+- [0024](0024-tags-from-document-content.md): Tags from what documents say (proposed)

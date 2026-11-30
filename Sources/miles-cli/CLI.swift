@@ -29,7 +29,7 @@ enum CLI {
       scan [--root <id>]                      scan one or all roots
       list [--root <id>] [--missing] [--limit <n>]
       query [--limit <n>] [--count] <query>   search (tags, "text", filters; see below). Prints file id, root, size, kind, path
-      thumbs generate [--root <id>] [--limit <n>]   build thumbnails for local images; never downloads
+      thumbs generate [--root <id>] [--limit <n>]   build thumbnails for local images, video and documents; never downloads
       thumbs path <file-id>                  where a file's cached thumbnail is
       thumbs fetch <root-id> [--approve <n>]        fetch-once downloads (needs the root setting; big batches need --approve)
       thumbs clear                                  delete the thumbnail cache (rebuildable)
@@ -121,6 +121,8 @@ enum CLI {
         case "root", "scan", "list", "query", "tag", "search", "thumbs", "backup", "rule", "jobs", "dup", "ops", "standardize", "mv", "rename", "rotate", "holdback", "ai", "review", "ask":
             let library = try openLibrary(libraryOption, fs: fs, registry: registry, takeOver: takeOver)
             defer { try? library.close() }
+            // Other libraries' folders inside a root are not the user's files (IDX-8).
+            library.skipLibraries(in: registry, fileSystem: fs)
             // A crash or quit part-way through a file operation is settled from the disk before anything else runs.
             let settled = try library.recoverInterruptedOperations(fileSystem: fs)
             if settled > 0 { print("settled \(settled) interrupted operations; see 'ops list'") }

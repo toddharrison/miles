@@ -42,7 +42,7 @@ v1 is done when everything marked `v1` in section 4 is *Done*, and the checks in
 
 In short, v1 still needs:
 
-- **Core gaps**: creation dates (`IDX-9`), thumbnails for video and documents (`VIEW-3`), tags suggested from what documents say (`AUT-13`, agreed), and skipping other libraries' folders (`IDX-8`).
+- **Tags suggested from what documents say** (`AUT-13`, agreed; ADR 0024 proposed). The other core gaps (IDX-8, IDX-9, VIEW-3) are done.
 - **Verification on real data** (4.14).
 
 ## 4. Capabilities
@@ -70,8 +70,8 @@ In short, v1 still needs:
 | IDX-5 | The index follows the disk while the app is open: file events plus periodic reconciliation. | Done (2026-11-30): the app runs `IndexCoordinator` while a library is open (a full pass at open and every six hours, file events in between), and the Scan button goes through the same queue. Not yet checked on a real home folder (QA-4) | v1 |
 | IDX-6 | Per-root exclusions, by name or by path. App-owned library packages (Photos, Music, TV, iMovie, Final Cut, Lightroom) are always excluded. | Done (Settings > Folders) | v1 |
 | IDX-7 | Never indexed: symbolic links, system junk files, other volumes mounted inside a root, Miles' own library folder and holdback. | Done | v1 |
-| IDX-8 | Other registered libraries' folders inside a root are skipped too. | Not built | v1 |
-| IDX-9 | Creation date indexed, for `created:` and `sort:created` (ADR 0009 already promises the filter). | Not built | v1 |
+| IDX-8 | Other registered libraries' folders inside a root are skipped too. | Done (2026-11-30): the app and CLI give the library the registry's folders; a root cannot sit inside one either | v1 |
+| IDX-9 | Creation date indexed, for `created:` and `sort:created` (ADR 0009 already promises the filter). | Done (2026-11-30): from the filesystem's birth time; rows indexed before get it on the next scan; unknown dates sort last | v1 |
 | IDX-10 | A million files index and search acceptably. | Done (scale test; no stated targets, see Q10) | v1 |
 | IDX-12 | Hidden folders (names starting with a dot) and a home `Library` folder are skipped by default, with a per-root switch to include them. | Done (2026-11-30, ADR 0022). Switch: `root hidden`, and the root's context menu in the app | v1 |
 | IDX-13 | Application bundles (`.app`) are never indexed. Other packages (`.rtfd`, `.xcodeproj`, documents that are really folders) are indexed as one item and not walked into. | Done (2026-11-30, ADR 0022). A package's size is recorded as 0 | v1 |
@@ -117,14 +117,14 @@ In short, v1 still needs:
 | AUT-10 | MLX and Ollama providers. | Deferred | later |
 | AUT-11 | Face recognition (ADR 0019): opt-in per root, clusters you name, matches through review, no auto-accept. | Deferred. Only `faces eval` exists; the rest waits on your judgment of its output (Q9) | later |
 | AUT-12 | Text taken from documents and images kept for search (SRC-8). If built: a separate, rebuildable index file in the library folder, excluded from backups like thumbnails, so the daily snapshots do not each carry a copy. Rough size: a third to a half of the text itself, so on the order of 1 GB per 100,000 documents of 20 KB of text. Reading the documents again later costs one background pass, so nothing is lost by not storing now. | Deferred | later |
-| AUT-13 | Layers 3 and 4 read what a document says and suggest tags from it, in addition to the metadata and folder-rule tags: PDF, RTF, Word, OpenDocument, HTML and Markdown, plus the text recognized in images and scanned PDFs. The text is used and discarded, not stored (decided 2026-11-25; see AUT-12 for what storing would cost). Local files only, suggestions go to review as today. | Not built. **Agreed 2026-11-25**; needs an ADR amending 0010 and 0015 | v1 |
+| AUT-13 | Layers 3 and 4 read what a document says and suggest tags from it, in addition to the metadata and folder-rule tags: PDF, RTF, Word, OpenDocument, HTML and Markdown, plus the text recognized in images and scanned PDFs. The text is used and discarded, not stored (decided 2026-11-25; see AUT-12 for what storing would cost). Local files only, suggestions go to review as today. | Not built. **Agreed 2026-11-25**; drafted as [ADR 0024](decisions/0024-tags-from-document-content.md) (proposed) | v1 |
 
 ### 4.6 Search (ADR 0009, 0015)
 
 | ID | Requirement | Status | Release |
 |---|---|---|---|
 | SRC-1 | One grammar: space is AND, `-` excludes, `or` and parentheses, `ns:value`, `*` wildcard, quoted text for name and path, `~tag` for a literal match. | Done | v1 |
-| SRC-2 | Filters: `type:`, `ext:`, `size:`, `date:`, `created:`, `root:`, `path:`, `dup:`, `tagged:`, `source:`, `status:`, `missing:`, `sort:`. | Done, except `created:` (IDX-9) | v1 |
+| SRC-2 | Filters: `type:`, `ext:`, `size:`, `date:`, `created:`, `root:`, `path:`, `dup:`, `tagged:`, `source:`, `status:`, `missing:`, `sort:`. | Done | v1 |
 | SRC-3 | Aliases resolve and implications expand at query time. | Done | v1 |
 | SRC-4 | A malformed query is an error shown inline, never a loose text search. | Done | v1 |
 | SRC-5 | The search box completes filters, filter values and tags, and keeps a history. | Done | v1 |
@@ -138,8 +138,8 @@ In short, v1 still needs:
 | ID | Requirement | Status | Release |
 |---|---|---|---|
 | VIEW-1 | A thumbnail grid with multi-selection and keyboard navigation that stays usable at library scale. | Done | v1 |
-| VIEW-2 | Thumbnails (one size, 256 px) are made when a cell comes into view, cached in the library folder, kept after iCloud eviction, and never cause a download. | Done, images only | v1 |
-| VIEW-3 | Thumbnails for video, PDF and other documents, through Quick Look. Today everything that is not an image shows a kind icon. | Not built | v1 |
+| VIEW-2 | Thumbnails (one size, 256 px) are made when a cell comes into view, cached in the library folder, kept after iCloud eviction, and never cause a download. | Done | v1 |
+| VIEW-3 | Thumbnails for video, PDF and other documents, through Quick Look. | Done (2026-11-30): video, documents and text through Quick Look; audio and archives keep their icon. Not yet checked on real video files or on packages such as Keynote files | v1 |
 | VIEW-4 | Optional per-root "fetch once for thumbnails", with approval for batches over 25 files or 250 MB. | Done | v1 |
 | VIEW-5 | Inspector: the image (animated ones play), video playback, tags. Open, Reveal in Finder, Quick Look. | Done | v1 |
 | VIEW-6 | A file that is not downloaded shows its cached thumbnail or a kind icon with a cloud badge, and downloads only on "Download to Preview" or Open. | Done | v1 |
@@ -321,7 +321,7 @@ Still open (numbers are kept from earlier drafts, so some are missing):
 - **Q11, P-2 and P-5.** In, out, or later for each? (P-1 is in.)
 - **Q12, the rest of the interface.** Which other screens feel wrong? You said you will review and say.
 
-Still needed before the agreed items are built: an ADR for tags from document content (AUT-13). Confirmation by risk (UI-2) is ADR 0023. Scan defaults and folders as one item are ADR 0022, accepted 2026-11-30.
+Still needed before the agreed items are built: your acceptance of ADR 0024 (tags from document content, AUT-13). Confirmation by risk (UI-2) is ADR 0023. Scan defaults and folders as one item are ADR 0022, accepted 2026-11-30.
 
 ## 8. Suggested order of work
 
@@ -331,7 +331,7 @@ Each step is shippable on its own. The order puts correctness of what already ex
 2. ~~**Scan defaults** (IDX-12, IDX-13) and marked folders (IDX-14)~~, done 2026-11-30 (ADR 0022).
 3. ~~**Confirmations and duplicates** (UI-1 to UI-12)~~, done 2026-11-30 (ADR 0023).
 4. ~~**Main-window layout and Settings** (UI-13 to UI-18)~~, done 2026-11-30: per-root settings, rules and aliases, backup and restore, AI availability and registering an existing library (LIB-7) are in the app.
-5. **Core gaps**: `created:` (IDX-9), video and document thumbnails (VIEW-3), tags from document content (AUT-13, ADR first), other libraries' folders (IDX-8).
+5. **Core gaps**: ~~`created:` (IDX-9), video and document thumbnails (VIEW-3), other libraries' folders (IDX-8)~~, done 2026-11-30. Tags from document content (AUT-13) waits on ADR 0024.
 6. **Review by tag** (UI-19, UI-20) and **tag maintenance** (P-2, if accepted).
 7. **Verification**: real home folder, real iCloud, the drive on your second Mac, UI checks (4.14, ICL-4, PRT-3).
 8. **Later**: everything marked `later`, then the deferred items (document text search, semantic search, other providers, faces).

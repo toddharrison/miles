@@ -58,13 +58,13 @@ final class FakeFileSystem: FileSystem, @unchecked Sendable {
     /// Adds a file. `content` sets real bytes (and the size) for hashing; otherwise it is empty
     /// with the stated `size`. Re-adding a path keeps its file ID, as an in-place edit does.
     func addFile(_ path: String, size: Int64 = 0, content: Data? = nil, dataless: Bool = false,
-                 modified: Date = Date(timeIntervalSince1970: 0)) {
+                 modified: Date = Date(timeIntervalSince1970: 0), created: Date? = nil) {
         lock.withLock {
             ensureParents(of: path)
             let volume = volumeLocked(containing: path)?.id ?? "BOOT"
             let id = nodes[path]?.meta.fileID ?? takeID()
             let meta = FileMetadata(size: content.map { Int64($0.count) } ?? size, modified: modified, isDirectory: false,
-                                    volumeID: volume, fileID: id, isDataless: dataless)
+                                    volumeID: volume, fileID: id, isDataless: dataless, created: created)
             nodes[path] = Node(data: content ?? Data(), meta: meta)
         }
     }

@@ -12,6 +12,24 @@ public final class Library: @unchecked Sendable {
     public let database: DatabasePool
     private let lock: LibraryLock
     let scanClock = ScanClock()
+    private let othersLock = NSLock()
+    private var others: [String] = []
+
+    /// Folders of the other libraries registered on this Mac. Like this library's own folder they are never indexed,
+    /// even inside a root (IDX-8). The library does not see the registry, so whoever opens it sets this
+    /// (`skipLibraries(in:fileSystem:)`).
+    public var otherLibraryFolders: [String] {
+        get { othersLock.withLock { others } }
+        set { othersLock.withLock { others = newValue } }
+    }
+
+    /// Skips every other library in `registry` whose folder is reachable now. Call again when libraries are added or
+    /// a drive mounts.
+    public func skipLibraries(in registry: LibraryRegistry, fileSystem fs: FileSystem) {
+        otherLibraryFolders = registry.libraries.filter { $0.id != id }
+            .compactMap { registry.path(of: $0, fileSystem: fs) }
+            .filter { canonicalPath($0) != directory }
+    }
 
     private init(id: UUID, directory: String, volume: VolumeLocation, database: DatabasePool, lock: LibraryLock) {
         self.id = id

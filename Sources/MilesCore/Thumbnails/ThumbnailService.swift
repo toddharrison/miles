@@ -63,7 +63,7 @@ public final class ThumbnailService: @unchecked Sendable {
     /// The cache lives in the library folder, which is always a real local folder.
     private let cacheFS: FileSystem = RealFileSystem()
 
-    public init(library: Library, fileSystem: FileSystem, renderer: ThumbnailRenderer = ImageIORenderer()) {
+    public init(library: Library, fileSystem: FileSystem, renderer: ThumbnailRenderer = StandardThumbnailRenderer()) {
         self.library = library
         self.fileSystem = fileSystem
         self.renderer = renderer

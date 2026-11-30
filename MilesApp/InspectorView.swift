@@ -53,6 +53,7 @@ struct InspectorView: View {
             LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
         }
         LabeledContent("Modified", value: file.modified.formatted(date: .abbreviated, time: .shortened))
+        if let created = file.created { LabeledContent("Created", value: created.formatted(date: .abbreviated, time: .shortened)) }
         LabeledContent("Path") { Text(file.relativePath).textSelection(.enabled).lineLimit(3).truncationMode(.middle) }
         if file.icloudStatus == "dataless" { Label("In iCloud, not downloaded", systemImage: "icloud") }
     }

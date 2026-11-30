@@ -44,11 +44,10 @@ public enum QueryCompiler {
         case .date: return "file.modified \(dir), file.relativePath, file.id"
         case .kind: return "file.kind \(dir), file.relativePath, file.id"
         case .random: return "RANDOM()"
-        case .created: throw createdUnavailable
+        // A file whose filesystem gives no creation date sorts last either way.
+        case .created: return "file.created IS NULL, file.created \(dir), file.relativePath, file.id"
         }
     }
-
-    static let createdUnavailable = QueryError("created: and sort:created need file creation dates, which Miles does not index yet")
 
     /// Escapes `\`, `%` and `_` for LIKE with `ESCAPE '\'`, turning `*` into `%`.
     static func likePattern(_ text: String, wildcards: Bool) -> String {
@@ -147,7 +146,7 @@ public enum QueryCompiler {
             case .ext(let ext): return "lower(file.relativePath) LIKE \(bind("%." + QueryCompiler.likePattern(ext, wildcards: false))) ESCAPE '\\'"
             case .size(let r): return bounds("file.size", r.lower, r.upper)
             case .date(let r): return bounds("file.modified", r.lower, r.upper)
-            case .created: throw QueryCompiler.createdUnavailable
+            case .created(let r): return bounds("file.created", r.lower, r.upper)
             case .root(let id): return "file.rootID = \(bind(id))"
             case .path(let text): return "lower(file.relativePath) LIKE \(bind("%" + QueryCompiler.likePattern(text, wildcards: false) + "%")) ESCAPE '\\'"
             case .dup(.exact):

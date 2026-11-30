@@ -28,9 +28,10 @@ public struct RootRecord: Equatable, Identifiable, Sendable {
 
 extension Library {
     /// Folders that hold Miles' own data rather than the user's files: this library's folder (database,
-    /// thumbnails, backups, lock) and the boot volume's holdback of originals. They are never indexed, even
-    /// inside a root, and a root can never be one of them. A drive's holdback is skipped by name (`Exclusions`).
-    var ownFolders: [String] { [directory, HoldbackLocator.bootVolumeBase()] }
+    /// thumbnails, backups, lock), the boot volume's holdback of originals, and other registered libraries' folders
+    /// (IDX-8). They are never indexed, even inside a root. A root can never be this library's folder or the holdback.
+    /// A drive's holdback is skipped by name (`Exclusions`).
+    var ownFolders: [String] { [directory, HoldbackLocator.bootVolumeBase()] + otherLibraryFolders }
 
     /// True if `path` is one of Miles' own folders or inside one. Paths are compared in canonical form.
     func isInsideOwnFolder(_ path: String) -> Bool {
@@ -187,6 +188,8 @@ public struct IndexedFile: Equatable, Identifiable, Sendable {
     public var missingSince: Date?
     /// A folder indexed as one item (a package, ADR 0022). Its size is 0 and nothing reads its content.
     public var isFolder: Bool = false
+    /// When the file was created, if the filesystem records it (IDX-9).
+    public var created: Date? = nil
 }
 
 extension Library {

@@ -22,5 +22,5 @@ A review of the code that changes files (2026-11-24) found two gaps. Neither con
 
 - A resolution reads the kept copy once more before it starts. For a large file that is a noticeable pause, accepted for the guarantee.
 - A kept copy that is an iCloud placeholder can no longer be the basis for trashing exact copies when applying (the preview already refused it).
-- Another registered library's folder inside this library's root is still indexed: the scanner knows only the open library. Listed in [PLAN.md](../PLAN.md).
+- Another registered library's folder inside this library's root is still indexed: the scanner knows only the open library. (Since 2026-11-30, IDX-8: the app and the CLI give the library the registry's folders, and they are skipped the same way.)
 - Files already indexed from inside a library folder are marked missing by the next full scan and leave the index after the grace period.
