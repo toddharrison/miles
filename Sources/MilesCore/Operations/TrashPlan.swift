@@ -31,6 +31,9 @@ extension Library {
             guard let file = try file(id: id) else { skipped.append((id, "file \(id)", "not indexed")); continue }
             guard file.missingSince == nil else { skipped.append((id, file.relativePath, "already missing")); continue }
             guard let path = try? absolutePath(of: file, fileSystem: fs) else { skipped.append((id, file.relativePath, "its drive is not available")); continue }
+            guard !file.isFolder else {
+                skipped.append((id, path, "a folder Miles keeps as one item; Miles does not move folders to the Trash")); continue
+            }
             guard let live = try? fs.metadata(at: path), !live.isDirectory, !live.isSymlink else {
                 skipped.append((id, path, "no longer at its indexed path; scan again")); continue
             }

@@ -43,3 +43,4 @@ What gets easier, what gets harder, and the costs we accept.
 - [0019](0019-face-recognition.md): Face recognition
 - [0020](0020-trash-from-duplicate-compare-and-errors.md): Trashing chosen files from the compare view and the errors list
 - [0021](0021-kept-copy-and-own-folders.md): Checking the kept copy, and keeping Miles' own folders out of the index (proposed)
+- [0022](0022-scan-defaults-and-folders-as-one-item.md): Scan defaults: hidden folders, apps, packages, and folders as one item

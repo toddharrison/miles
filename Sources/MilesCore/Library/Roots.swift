@@ -7,6 +7,8 @@ public struct RootRecord: Equatable, Identifiable, Sendable {
     public var mode: String
     /// User exclusions (see `Exclusions`). App-owned library packages are always excluded on top of these.
     public var exclusions: [String] = []
+    /// Opt-in: also index hidden folders (names starting with a dot) and the home folder's Library (ADR 0022). Off by default.
+    public var includeHidden: Bool = false
     /// Opt-in: download evicted images once to build thumbnails (ADR 0011). Off by default.
     public var fetchOnce: Bool = false
     /// Image standardization rule (ADR 0006). Nil until the user sets one; only a managed root may have one run.
@@ -66,9 +68,9 @@ extension Library {
 
     public func roots() throws -> [RootRecord] {
         try database.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, volumeID, relativePath, mode, exclusions, fetchOnce, standardization, holdbackDays, releaseImmediately, autoAcceptThreshold, layer4Kinds FROM root ORDER BY id").map {
+            try Row.fetchAll(db, sql: "SELECT id, volumeID, relativePath, mode, exclusions, includeHidden, fetchOnce, standardization, holdbackDays, releaseImmediately, autoAcceptThreshold, layer4Kinds FROM root ORDER BY id").map {
                 RootRecord(id: $0["id"], location: VolumeLocation(volumeID: $0["volumeID"], relativePath: $0["relativePath"]),
-                           mode: $0["mode"], exclusions: Exclusions.decode($0["exclusions"]).userPatterns,
+                           mode: $0["mode"], exclusions: Exclusions.decode($0["exclusions"]).userPatterns, includeHidden: $0["includeHidden"],
                            fetchOnce: $0["fetchOnce"], standardization: StandardizationRule.decode($0["standardization"]),
                            holdbackDays: $0["holdbackDays"], releaseImmediately: $0["releaseImmediately"],
                            autoAcceptThreshold: $0["autoAcceptThreshold"], layer4Kinds: Self.decodeKinds($0["layer4Kinds"]))
@@ -100,6 +102,15 @@ extension Library {
         let json = Exclusions(userPatterns: patterns).json
         try database.write { db in
             try db.execute(sql: "UPDATE root SET exclusions = ? WHERE id = ?", arguments: [json, rootID])
+            guard db.changesCount == 1 else { throw LibraryError.invalidRoot("root \(rootID)") }
+        }
+    }
+
+    /// Turns indexing of hidden folders and the home Library on or off for a root (ADR 0022). The next scan
+    /// applies it: folders newly skipped have their files marked missing, as an exclusion's are.
+    public func setIncludeHidden(_ include: Bool, forRoot rootID: Int64) throws {
+        try database.write { db in
+            try db.execute(sql: "UPDATE root SET includeHidden = ? WHERE id = ?", arguments: [include, rootID])
             guard db.changesCount == 1 else { throw LibraryError.invalidRoot("root \(rootID)") }
         }
     }
@@ -139,13 +150,15 @@ public struct IndexedFile: Equatable, Identifiable, Sendable {
     public var kind: String?
     public var icloudStatus: String
     public var missingSince: Date?
+    /// A folder indexed as one item (a package, ADR 0022). Its size is 0 and nothing reads its content.
+    public var isFolder: Bool = false
 }
 
 extension Library {
     /// Indexed files, ordered by root then path. Missing files are left out unless asked for.
     public func files(rootID: Int64? = nil, includeMissing: Bool = false, folders: FolderFilter = FolderFilter(), underFolder: String? = nil, limit: Int? = nil) throws -> [IndexedFile] {
         try database.read { db in
-            var sql = "SELECT id, rootID, relativePath, size, modified, kind, icloudStatus, missingSince FROM file WHERE 1=1"
+            var sql = "SELECT \(Self.indexedFileColumns) FROM file WHERE 1=1"
             var args: [DatabaseValueConvertible] = []
             if let rootID { sql += " AND rootID = ?"; args.append(rootID) }
             // Files in this folder and below, by exact prefix (no LIKE, so `%` and `_` in names are safe).
@@ -158,11 +171,7 @@ extension Library {
             if let clause = folders.sqlClause() { sql += " AND " + clause.sql; args += clause.arguments }
             sql += " ORDER BY rootID, relativePath"
             if let limit { sql += " LIMIT ?"; args.append(limit) }
-            return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map {
-                IndexedFile(id: $0["id"], rootID: $0["rootID"], relativePath: $0["relativePath"], size: $0["size"],
-                            modified: $0["modified"], kind: $0["kind"], icloudStatus: $0["icloudStatus"],
-                            missingSince: $0["missingSince"])
-            }
+            return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map(Self.indexedFile)
         }
     }
 

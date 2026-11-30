@@ -28,8 +28,11 @@ public struct FileMetadata: Equatable, Sendable {
     public var isDataless: Bool
     /// True for a symbolic link. Links are never followed or indexed.
     public var isSymlink: Bool
+    /// True for a directory that macOS presents as one file (a package or bundle). Indexed as one item (ADR 0022).
+    public var isPackage: Bool
 
-    public init(size: Int64, modified: Date, isDirectory: Bool, volumeID: String, fileID: UInt64, isDataless: Bool = false, isSymlink: Bool = false) {
+    public init(size: Int64, modified: Date, isDirectory: Bool, volumeID: String, fileID: UInt64, isDataless: Bool = false, isSymlink: Bool = false,
+                isPackage: Bool = false) {
         self.size = size
         self.modified = modified
         self.isDirectory = isDirectory
@@ -37,6 +40,7 @@ public struct FileMetadata: Equatable, Sendable {
         self.fileID = fileID
         self.isDataless = isDataless
         self.isSymlink = isSymlink
+        self.isPackage = isPackage
     }
 }
 

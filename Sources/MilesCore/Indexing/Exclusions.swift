@@ -9,6 +9,13 @@ public struct Exclusions: Equatable, Sendable {
         "musiclibrary", "tvlibrary", "imovielibrary", "fcpbundle", "lrlibrary",
     ]
 
+    /// Folders shown as one file even where the system's package flag is not set (a plain process, a type not
+    /// registered on this Mac). Indexed as one item, never walked into (ADR 0022).
+    public static let packageExtensions: Set<String> = [
+        "rtfd", "key", "pages", "numbers", "xcodeproj", "xcworkspace", "playground", "bundle", "plugin", "kext",
+        "sparsebundle", "logicx", "band", "scptd", "mpkg", "prefpane", "saver", "qlgenerator", "mdimporter", "xpc", "appex",
+    ]
+
     /// Junk the system writes everywhere. Skipped silently.
     static let ignoredFileNames: Set<String> = [".ds_store", ".localized", ".fseventsd", ".spotlight-v100", ".trashes", ".temporaryitems", HoldbackLocator.driveFolderName]
 
@@ -29,6 +36,16 @@ public struct Exclusions: Equatable, Sendable {
     /// True if any component of `path` is an app-owned package, i.e. the path is inside one.
     public static func isInsideAppOwnedPackage(_ path: String) -> Bool {
         path.split(separator: "/").contains { isAppOwnedPackage(name: String($0)) }
+    }
+
+    /// True for a folder name of an application bundle. Apps are never indexed (ADR 0022).
+    public static func isApplicationBundle(name: String) -> Bool {
+        (name as NSString).pathExtension.lowercased() == "app"
+    }
+
+    /// True for a folder that is indexed as one item: the filesystem says it is a package, or its extension is a known one.
+    public static func isPackage(name: String, metadata: FileMetadata) -> Bool {
+        metadata.isPackage || packageExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 
     static func isIgnoredFileName(_ name: String) -> Bool {

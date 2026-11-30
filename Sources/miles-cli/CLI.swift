@@ -18,6 +18,7 @@ enum CLI {
       root remove <id>                        stop indexing; forgets its records, touches no files
       root exclude <id> <pattern>...          replace the root's exclusions (a name, or a path/relative/to/root)
       root fetch-once <id> on|off             per-root: download evicted images once to build thumbnails (off by default)
+      root hidden <id> on|off                 per-root: also index hidden folders (.git, .cache) and the home Library (off by default)
       root manage <id> on|off                 opt a root in to (or out of) managed mode: move, rename, standardize. Off by default
       root standardize <id> [--max-size 5mb] [--max-edge 3000] [--min-quality 0.6] [--strip-location] | off | show
                                               the root's image rule (JPEG and HEIC only). Nothing runs until 'standardize'
@@ -253,7 +254,7 @@ enum CLI {
     // MARK: root
 
     static func rootCommand(_ args: inout [String], library: Library, fs: FileSystem, registry: LibraryRegistry) throws {
-        guard let sub = args.first else { throw Failure(message: "usage: root add|remove|exclude|manage|standardize|holdback|ai|list") }
+        guard let sub = args.first else { throw Failure(message: "usage: root add|remove|exclude|hidden|manage|standardize|holdback|ai|list") }
         if ["manage", "standardize", "holdback"].contains(sub) { try rootManagedCommand(&args, library: library, fs: fs); return }
         if sub == "ai" { try rootAICommand(&args, library: library); return }
         args.removeFirst()
@@ -275,11 +276,16 @@ enum CLI {
             guard args.count == 2, ["on", "off"].contains(args[1]) else { throw Failure(message: "usage: root fetch-once <id> on|off") }
             try library.setFetchOnce(args[1] == "on", forRoot: id)
             print("root \(id): fetch once \(args[1])")
+        case "hidden":
+            let id = try rootID(args.first)
+            guard args.count == 2, ["on", "off"].contains(args[1]) else { throw Failure(message: "usage: root hidden <id> on|off") }
+            try library.setIncludeHidden(args[1] == "on", forRoot: id)
+            print("root \(id): hidden folders \(args[1] == "on" ? "included" : "skipped"). Run 'scan' to apply it")
         case "list":
             for status in try library.rootStatuses(fileSystem: fs) {
                 let root = status.root
                 let path = status.path ?? "(drive not mounted or folder missing; files kept in the index)"
-                let excluded = (root.exclusions.isEmpty ? "" : "  excludes: \(root.exclusions.joined(separator: ", "))") + (root.fetchOnce ? "  fetch-once" : "") + printRoot(root)
+                let excluded = (root.exclusions.isEmpty ? "" : "  excludes: \(root.exclusions.joined(separator: ", "))") + (root.fetchOnce ? "  fetch-once" : "") + (root.includeHidden ? "  hidden-folders" : "") + printRoot(root)
                 print("\(root.id)\t\(root.mode)\t\(try library.fileCount(rootID: root.id)) files\t\(path)\(excluded)")
             }
         default:

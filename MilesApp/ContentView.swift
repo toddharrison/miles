@@ -134,6 +134,8 @@ struct ContentView: View {
     @ViewBuilder private func rootMenu(_ root: RootRecord) -> some View {
         Toggle("Fetch iCloud files once for thumbnails", isOn: Binding(
             get: { root.fetchOnce }, set: { model.setFetchOnce($0, root: root.id) }))
+        Toggle("Include hidden folders and the home Library", isOn: Binding(
+            get: { root.includeHidden }, set: { model.setIncludeHidden($0, root: root.id) }))
         Toggle("Use the on-device language model on images and text (off by default)", isOn: Binding(
             get: { !root.layer4Kinds.isEmpty }, set: { model.setLayer4($0, root: root.id) }))
         Menu("Accept AI suggestions automatically") {

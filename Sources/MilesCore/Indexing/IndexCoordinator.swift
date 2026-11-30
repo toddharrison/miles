@@ -14,9 +14,12 @@ public final class IndexCoordinator: @unchecked Sendable {
     private let debounce: TimeInterval
     private let reconcileInterval: TimeInterval
 
-    /// All scanning happens here, one at a time.
+    /// All scanning happens here, one at a time, including explicit scans (`scanNow`).
     private let queue = DispatchQueue(label: "miles.index-coordinator")
+    private static let onQueueKey = DispatchSpecificKey<Bool>()
     private let lock = NSLock()
+    /// Set by `stop()`: events are dropped, queued scans do nothing and a scan in progress ends at its next directory.
+    private var stopped = false
     private var pending: [String: Bool] = [:]       // absolute path -> mustScanSubtree
     private var flushScheduled = false
     private var subscription: (any FileChangeSubscription)?
@@ -38,15 +41,19 @@ public final class IndexCoordinator: @unchecked Sendable {
         self.options = options
         self.debounce = debounce
         self.reconcileInterval = reconcileInterval
+        queue.setSpecific(key: Self.onQueueKey, value: true)
     }
 
     deinit { stop() }
+
+    private var isStopped: Bool { lock.withLock { stopped } }
 
     // MARK: Lifecycle
 
     /// Starts watching every mounted root and schedules periodic reconciliation. With `reconcileOnStart`
     /// (the default) every root is fully scanned once, to catch whatever changed while nothing was watching.
     public func start(reconcileOnStart: Bool = true) throws {
+        lock.withLock { stopped = false }
         try refreshWatches()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + reconcileInterval, repeating: reconcileInterval)
@@ -56,18 +63,22 @@ public final class IndexCoordinator: @unchecked Sendable {
         if reconcileOnStart { queue.async { [weak self] in self?.reconcileLocked() } }
     }
 
+    /// Stops watching and scanning. Returns once any scan in progress has ended (it stops at its next directory),
+    /// so the library can be closed right after. Pending events are dropped; the next start reconciles instead.
     public func stop() {
         let (sub, timer) = lock.withLock { () -> ((any FileChangeSubscription)?, DispatchSourceTimer?) in
-            defer { subscription = nil; self.timer = nil }
+            defer { subscription = nil; self.timer = nil; stopped = true; pending = [:] }
             return (subscription, self.timer)
         }
         sub?.cancel()
         timer?.cancel()
+        if DispatchQueue.getSpecific(key: Self.onQueueKey) != true { queue.sync {} }
     }
 
     /// Re-reads the root list and watches the roots that are mounted now. Call after adding or removing
     /// a root or when a drive mounts.
     public func refreshWatches() throws {
+        guard !isStopped else { return }
         let paths = try library.roots().compactMap { $0.location.resolve(fileSystem: fs) }
         let new = source.watch(paths: paths) { [weak self] changes in self?.handle(changes) }
         let old = lock.withLock { () -> (any FileChangeSubscription)? in
@@ -82,6 +93,7 @@ public final class IndexCoordinator: @unchecked Sendable {
     /// Records changes and schedules a rescan after the debounce interval.
     public func handle(_ changes: [FileChange]) {
         let schedule: Bool = lock.withLock {
+            guard !stopped else { return false }
             for change in changes { pending[change.path] = (pending[change.path] ?? false) || change.mustScanSubtree }
             guard !flushScheduled, !pending.isEmpty else { return false }
             flushScheduled = true
@@ -103,6 +115,20 @@ public final class IndexCoordinator: @unchecked Sendable {
         queue.sync { reconcileLocked() }
     }
 
+    /// Scans one root (or part of it) now, on the coordinator's queue so it never overlaps a background scan,
+    /// and waits for it. Unlike background scans it throws, and reports progress. `onScan` is called as usual.
+    @discardableResult
+    public func scanNow(rootID: Int64, scope: ScanScope = .full, progress: (@Sendable (Int) -> Void)? = nil) throws -> ScanResult {
+        try queue.sync {
+            guard !isStopped else { throw CancellationError() }
+            var options = scanOptions()
+            options.progress = progress
+            let result = try library.scan(rootID: rootID, scope: scope, fileSystem: fs, options: options)
+            onScan?(rootID, result)
+            return result
+        }
+    }
+
     // MARK: Work (runs on `queue`)
 
     @discardableResult
@@ -114,7 +140,7 @@ public final class IndexCoordinator: @unchecked Sendable {
         // Miles' own writes (the database, thumbnails) are not changes to the user's files. Scanning for them
         // would write the database again and never stop.
         let batch = recorded.filter { !library.isInsideOwnFolder($0.key) }
-        guard !batch.isEmpty, let roots = try? library.roots() else { return [] }
+        guard !batch.isEmpty, !isStopped, let roots = try? library.roots() else { return [] }
         let located = roots.compactMap { root in root.location.resolve(fileSystem: fs).map { (root.id, $0) } }
         let plan = Self.plan(batch, roots: located, fileSystem: fs)
         for item in plan { run(item.rootID, item.scope) }
@@ -122,13 +148,22 @@ public final class IndexCoordinator: @unchecked Sendable {
     }
 
     private func reconcileLocked() {
-        guard let roots = try? library.roots() else { return }
+        guard !isStopped, let roots = try? library.roots() else { return }
         for root in roots { run(root.id, .full) }
     }
 
     private func run(_ rootID: Int64, _ scope: ScanScope) {
-        guard let result = try? library.scan(rootID: rootID, scope: scope, fileSystem: fs, options: options) else { return }
+        guard !isStopped,
+              let result = try? library.scan(rootID: rootID, scope: scope, fileSystem: fs, options: scanOptions()) else { return }
         onScan?(rootID, result)
+    }
+
+    /// The configured options, made to end early once `stop()` is called.
+    private func scanOptions() -> ScanOptions {
+        var options = options
+        let outer = options.isCancelled
+        options.isCancelled = { [weak self] in (self?.isStopped ?? true) || (outer?() ?? false) }
+        return options
     }
 
     // MARK: Planning

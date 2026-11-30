@@ -135,6 +135,132 @@ struct ScannerTests {
         #expect(try env.paths() == ["keep.txt", "raw/new/z.cr2"])
     }
 
+    // MARK: Scan defaults (ADR 0022)
+
+    @Test func hiddenFoldersAreSkippedButHiddenFilesAreIndexed() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/.git/config", size: 1)
+        env.fs.addFile("/Fake/photos/a/.cache/x.jpg", size: 1)
+        env.fs.addFile("/Fake/photos/.env", size: 1)
+        env.fs.addFile("/Fake/photos/a/keep.jpg", size: 1)
+        try env.scan()
+        #expect(try env.paths() == [".env", "a/keep.jpg"])
+        #expect(!env.fs.listedDirectories.contains("/Fake/photos/.git"))
+    }
+
+    @Test func theRootSwitchIncludesHiddenFolders() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/.git/config", size: 1)
+        env.fs.addFile("/Fake/photos/keep.jpg", size: 1)
+        #expect(try env.library.roots().first?.includeHidden == false)
+        try env.library.setIncludeHidden(true, forRoot: env.rootID)
+        #expect(try env.library.roots().first?.includeHidden == true)
+        try env.scan()
+        #expect(try env.paths() == [".git/config", "keep.jpg"])
+
+        // Switching it off again: the next scan no longer sees them, so they are missing, as excluded files are.
+        try env.library.setIncludeHidden(false, forRoot: env.rootID)
+        let result = try env.scan()
+        #expect(result.markedMissing == 1)
+        #expect(try env.paths() == ["keep.jpg"])
+        #expect(try env.paths(includeMissing: true) == [".git/config", "keep.jpg"])
+        #expect(throws: LibraryError.self) { try env.library.setIncludeHidden(true, forRoot: 999) }
+    }
+
+    @Test func theHomeLibraryFolderIsSkippedByIdentityNotByName() throws {
+        let env = try Env(rootPath: "/Fake/home"); defer { env.close() }
+        env.fs.addFile("/Fake/home/Library/Caches/x.db", size: 1)
+        env.fs.addFile("/Fake/home/docs/Library/y.txt", size: 1)
+        let options = ScanOptions(homeLibraryPath: "/Fake/home/Library")
+        try env.library.scan(rootID: env.rootID, fileSystem: env.fs, options: options)
+        #expect(try env.paths() == ["docs/Library/y.txt"])
+
+        try env.library.setIncludeHidden(true, forRoot: env.rootID)
+        try env.library.scan(rootID: env.rootID, fileSystem: env.fs, options: options)
+        #expect(try env.paths() == ["Library/Caches/x.db", "docs/Library/y.txt"])
+    }
+
+    @Test func aRootInsideAHiddenFolderIsScanned() throws {
+        let env = try Env(rootPath: "/Fake/.config/notes"); defer { env.close() }
+        env.fs.addFile("/Fake/.config/notes/a.txt", size: 1)
+        try env.scan()
+        #expect(try env.paths() == ["a.txt"])
+    }
+
+    @Test func applicationsAreNeverIndexedEvenWithHiddenFoldersIncluded() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Games/Foo.app/Contents/MacOS/foo", size: 1)
+        env.fs.addPackage("/Fake/photos/Games/Bar.app")
+        env.fs.addFile("/Fake/photos/Games/Foo/save.dat", size: 1)
+        env.fs.addFile("/Fake/photos/notes.app", size: 1)     // a file named .app is not an application
+        try env.library.setIncludeHidden(true, forRoot: env.rootID)
+        try env.scan()
+        #expect(try env.paths() == ["Games/Foo/save.dat", "notes.app"])
+        #expect(!env.fs.listedDirectories.contains("/Fake/photos/Games/Foo.app"))
+    }
+
+    @Test func packagesAreIndexedAsOneItemWithoutBeingListed() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Notes.rtfd/TXT.rtf", size: 50)          // a known package extension
+        env.fs.addFile("/Fake/photos/Thing.custom/part", size: 50)
+        env.fs.addPackage("/Fake/photos/Thing.custom")                     // the filesystem's package flag
+        env.fs.addFile("/Fake/photos/plain/a.jpg", size: 1)
+        let result = try env.scan()
+        #expect(result.added == 3)
+        #expect(try env.paths() == ["Notes.rtfd", "Thing.custom", "plain/a.jpg"])
+        let files = try env.library.files(rootID: env.rootID)
+        #expect(files.filter(\.isFolder).map(\.relativePath) == ["Notes.rtfd", "Thing.custom"])
+        #expect(files.filter(\.isFolder).allSatisfy { $0.size == 0 })
+        #expect(try env.library.file(id: files[0].id)?.isFolder == true)
+        #expect(!env.fs.listedDirectories.contains("/Fake/photos/Notes.rtfd"))
+        #expect(!env.fs.listedDirectories.contains("/Fake/photos/Thing.custom"))
+        #expect(try env.scan().hasChanges == false)
+    }
+
+    @Test func eventsInsideSkippedFoldersAndPackagesFollowTheSameRules() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/.git/objects/ab", size: 1)
+        env.fs.addFile("/Fake/photos/Foo.app/Contents/Info.plist", size: 1)
+        env.fs.addFile("/Fake/photos/Notes.rtfd/TXT.rtf", size: 1)
+        #expect(try env.scan(.subtree(".git/objects/ab")).added == 0)
+        #expect(try env.scan(.subtree("Foo.app/Contents/Info.plist")).added == 0)
+        let inPackage = try env.scan(.subtree("Notes.rtfd/TXT.rtf"))
+        #expect(inPackage.added == 1)
+        #expect(try env.paths() == ["Notes.rtfd"])
+        #expect(try env.library.files(rootID: env.rootID).first?.isFolder == true)
+    }
+
+    @Test func filesIndexedInsideAPackageBeforeBecomeMissingAndThePackageGetsARow() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Doc.custom/a.txt", size: 1)
+        try env.scan()
+        #expect(try env.paths() == ["Doc.custom/a.txt"])
+        env.fs.addPackage("/Fake/photos/Doc.custom")                       // seen as a package from now on
+        let result = try env.scan()
+        #expect(result.added == 1 && result.markedMissing == 1)
+        #expect(try env.paths() == ["Doc.custom"])
+    }
+
+    @Test func folderItemsAreNeverQueuedForContentWork() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addPackage("/Fake/photos/odd.jpg")                          // an image-named package
+        env.fs.addPackage("/Fake/photos/twin.jpg")
+        try env.scan()
+        #expect(try env.library.enqueueHashingJobs() == 0)
+        #expect(try env.library.enqueueFingerprintJobs() == 0)
+        #expect(try env.library.enqueueStaleAIJobs(layer: .systemML, version: 1) == 0)
+    }
+
+    @Test func aFolderItemCannotBeTrashed() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Notes.rtfd/TXT.rtf", size: 1)
+        try env.scan()
+        let id = try #require(try env.library.files(rootID: env.rootID).first?.id)
+        let plan = try env.library.planTrash(fileIDs: [id], fileSystem: env.fs)
+        #expect(plan.isEmpty)
+        #expect(plan.skipped.first?.reason.contains("folder") == true)
+    }
+
     @Test func systemJunkAndSymlinksAreSkipped() throws {
         let env = try Env(); defer { env.close() }
         env.fs.addFile("/Fake/photos/.DS_Store", size: 1)

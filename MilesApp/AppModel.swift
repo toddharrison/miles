@@ -13,6 +13,12 @@ final class AppModel {
     private(set) var library: Library?
     /// Background tagging (layers 1 and 2). Throttled; waits on battery power or a busy Mac (ADR 0003).
     private var jobQueue: JobQueue?
+    /// Keeps the index following the disk while the library is open: file events, plus a full pass at open and
+    /// every few hours (IDX-5). Every scan, including the Scan button's, runs on its queue, one at a time.
+    private var indexer: IndexCoordinator?
+    /// A background scan changed the index; the grid and sidebar reload shortly, once for a burst of changes.
+    private var indexRefreshScheduled = false
+    private var indexContentChanged = false
     /// Looks for new AI suggestions while the background queue works.
     private var suggestionPoll: Task<Void, Never>?
     private(set) var libraryName: String?
@@ -126,6 +132,9 @@ final class AppModel {
             let device = note.userInfo?["NSDevicePath"] as? String
             MainActor.assumeIsolated { self?.driveWillUnmount(devicePath: device) }
         }
+        workspace.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { try? self?.indexer?.refreshWatches() }
+        }
         if let id = registry.defaultLibraryID { openLibrary(id) }
     }
 
@@ -143,6 +152,7 @@ final class AppModel {
             openLibrary(id)
         } else if library != nil {
             reloadRoots()
+            try? indexer?.refreshWatches()
             if roots.contains(where: { $0.location.resolve(fileSystem: fileSystem) != nil }) { scan() }
         }
     }
@@ -187,6 +197,7 @@ final class AppModel {
             reloadTags()
             runScheduledBackup()
             startJobQueue(for: opened)
+            startIndexing(for: opened)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -226,6 +237,7 @@ final class AppModel {
             reloadSavedSearches()
             reloadTags()
             startJobQueue(for: created)
+            startIndexing(for: created)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -265,6 +277,40 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(20))
                 self?.reloadSuggestions()
             }
+        }
+    }
+
+    /// Watches every root and reconciles them all once now, in the background, to catch what changed while
+    /// Miles was closed. A scan that changed something queues the work it makes due and reloads the views.
+    private func startIndexing(for library: Library) {
+        let coordinator = IndexCoordinator(library: library, fileSystem: fileSystem, source: FSEventsChangeSource())
+        coordinator.onScan = { [weak self] _, result in
+            guard result.hasChanges else { return }
+            let content = result.updated + result.moved > 0
+            Task { @MainActor in self?.indexChanged(in: library, contentChanged: content) }
+        }
+        do { try coordinator.start() }
+        catch { errorMessage = "Miles cannot watch your folders for changes: \(error.localizedDescription). Use Scan to update the index." }
+        indexer = coordinator
+    }
+
+    private func indexChanged(in library: Library, contentChanged: Bool) {
+        guard self.library === library else { return }
+        indexContentChanged = indexContentChanged || contentChanged
+        guard !indexRefreshScheduled else { return }
+        indexRefreshScheduled = true
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard self.library === library else { return }
+            indexRefreshScheduled = false
+            // The Scan button's own scan reloads everything when it ends.
+            guard status == nil else { return }
+            if indexContentChanged { thumbnailGeneration += 1 }
+            indexContentChanged = false
+            reloadRoots()
+            reloadTags()
+            refresh()
+            queueAIWork()
         }
     }
 
@@ -312,6 +358,11 @@ final class AppModel {
         statusPoll = nil
         quickLook.close()
         thumbnailGenerator = nil
+        // Waits for a scan in progress to stop, so nothing writes to the database after it closes.
+        indexer?.stop()
+        indexer = nil
+        indexRefreshScheduled = false
+        indexContentChanged = false
         jobQueue?.stop()
         jobQueue = nil
         try? library?.close()
@@ -353,6 +404,7 @@ final class AppModel {
         do {
             try library.addRoot(at: url.path, fileSystem: fileSystem, registry: registry)
             reloadRoots()
+            try? indexer?.refreshWatches()
             scan()
         } catch {
             errorMessage = error.localizedDescription
@@ -365,6 +417,7 @@ final class AppModel {
             try library.removeRoot(id: id)
             if selectedRootID == id { selectedRootID = nil }
             reloadRoots()
+            try? indexer?.refreshWatches()
             refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -375,6 +428,17 @@ final class AppModel {
         do {
             try library?.setFetchOnce(enabled, forRoot: id)
             reloadRoots()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Hidden folders and the home Library are skipped unless a root opts in (ADR 0022). Rescans so the change shows at once.
+    func setIncludeHidden(_ include: Bool, root id: Int64) {
+        do {
+            try library?.setIncludeHidden(include, forRoot: id)
+            reloadRoots()
+            scan()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -508,7 +572,7 @@ final class AppModel {
     /// Scans every root, builds thumbnails for local images (never downloading), then runs any
     /// opted-in fetch-once roots. Large fetch batches wait for approval in `pendingFetch`.
     func scan() {
-        guard let library, status == nil else { return }
+        guard let library, let indexer, status == nil else { return }
         status = "Scanning…"
         let fs = fileSystem
         let ids = roots.map(\.id)
@@ -529,8 +593,9 @@ final class AppModel {
                     for (n, id) in ids.enumerated() {
                         let folder = ids.count > 1 ? " (folder \(n + 1) of \(ids.count))" : ""
                         report("Scanning\(folder)…", nil)
-                        let options = ScanOptions(progress: { count in report("Scanning\(folder): \(count.formatted()) files indexed", nil) })
-                        try library.scan(rootID: id, fileSystem: fs, options: options)
+                        let progress: @Sendable (Int) -> Void = { count in report("Scanning\(folder): \(count.formatted()) files indexed", nil) }
+                        // Through the coordinator, so it never runs alongside a background scan of the same root.
+                        try indexer.scanNow(rootID: id, progress: progress)
                     }
                     report("Queuing background work…", nil)
                     try library.enqueueDueJobs(ai: versions)

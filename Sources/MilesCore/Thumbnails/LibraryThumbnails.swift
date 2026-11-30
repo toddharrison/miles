@@ -34,8 +34,7 @@ extension Library {
 
     public func file(id: Int64) throws -> IndexedFile? {
         try database.read { db in
-            try Row.fetchOne(db, sql: "SELECT id, rootID, relativePath, size, modified, kind, icloudStatus, missingSince FROM file WHERE id = ?",
-                             arguments: [id]).map(Self.indexedFile)
+            try Row.fetchOne(db, sql: "SELECT \(Self.indexedFileColumns) FROM file WHERE id = ?", arguments: [id]).map(Self.indexedFile)
         }
     }
 
@@ -82,8 +81,12 @@ extension Library {
         }
     }
 
+    /// The `file` columns `indexedFile` reads.
+    static let indexedFileColumns = "id, rootID, relativePath, size, modified, kind, icloudStatus, missingSince, isFolder"
+
     static func indexedFile(_ row: Row) -> IndexedFile {
         IndexedFile(id: row["id"], rootID: row["rootID"], relativePath: row["relativePath"], size: row["size"],
-                    modified: row["modified"], kind: row["kind"], icloudStatus: row["icloudStatus"], missingSince: row["missingSince"])
+                    modified: row["modified"], kind: row["kind"], icloudStatus: row["icloudStatus"], missingSince: row["missingSince"],
+                    isFolder: row["isFolder"] ?? false)
     }
 }

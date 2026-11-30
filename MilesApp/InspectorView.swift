@@ -44,7 +44,12 @@ struct InspectorView: View {
 
     @ViewBuilder private func details(_ file: IndexedFile) -> some View {
         LabeledContent("Kind", value: file.kind ?? "other")
-        LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+        if file.isFolder {
+            // A package is indexed as one item and not walked into, so its size is not added up (ADR 0022).
+            LabeledContent("Size", value: "Folder kept as one item")
+        } else {
+            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+        }
         LabeledContent("Modified", value: file.modified.formatted(date: .abbreviated, time: .shortened))
         LabeledContent("Path") { Text(file.relativePath).textSelection(.enabled).lineLimit(3).truncationMode(.middle) }
         if file.icloudStatus == "dataless" { Label("In iCloud, not downloaded", systemImage: "icloud") }

@@ -79,7 +79,7 @@ extension Library {
             try db.execute(sql: """
                 INSERT OR IGNORE INTO job (kind, fileID, state, attempts, createdAt, updatedAt)
                 SELECT ?, f.id, 'queued', 0, ?, ? FROM file f
-                WHERE f.missingSince IS NULL AND f.icloudStatus = 'local' AND f.size > 0 AND f.partialHash IS NULL \(scope)
+                WHERE f.missingSince IS NULL AND f.icloudStatus = 'local' AND f.size > 0 AND f.isFolder = 0 AND f.partialHash IS NULL \(scope)
                   AND EXISTS (SELECT 1 FROM file g WHERE g.size = f.size AND g.id <> f.id AND g.missingSince IS NULL
                               AND NOT (g.volumeID = f.volumeID AND g.fileID = f.fileID)
                               AND (g.icloudStatus = 'local' OR g.partialHash IS NOT NULL))

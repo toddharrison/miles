@@ -101,7 +101,7 @@ extension Library {
                 INSERT OR IGNORE INTO job (kind, fileID, state, attempts, createdAt, updatedAt)
                 SELECT ?, f.id, 'queued', 0, ?, ? FROM file f
                 LEFT JOIN image_fingerprint p ON p.fileID = f.id
-                WHERE f.missingSince IS NULL AND f.icloudStatus = 'local' AND f.kind = 'image' AND f.size > 0
+                WHERE f.missingSince IS NULL AND f.icloudStatus = 'local' AND f.kind = 'image' AND f.size > 0 AND f.isFolder = 0
                   AND (p.fileID IS NULL OR p.algorithm <> ? OR p.sourceSize <> f.size OR p.sourceModified <> f.modified)
                   \(rootID == nil ? "" : "AND f.rootID = ?")
                 ORDER BY f.id

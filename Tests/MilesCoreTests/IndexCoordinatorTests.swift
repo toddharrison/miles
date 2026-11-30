@@ -109,6 +109,65 @@ struct IndexCoordinatorTests {
         #expect(env.source.activeSubscriptions == 0)
     }
 
+    // MARK: Explicit scans and stopping
+
+    @Test func scanNowRunsOnTheQueueAndReportsTheResult() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/a.jpg", size: 1)
+        let c = env.coordinator()
+        try c.start(reconcileOnStart: false)
+        defer { c.stop() }
+        let scans = ScanLog()
+        c.onScan = { id, result in scans.add(id, result) }
+        let counted = CountLog()
+        let result = try c.scanNow(rootID: env.rootID, progress: { counted.set($0) })
+        #expect(result.added == 1)
+        #expect(result.hasChanges)
+        #expect(scans.count == 1)
+        #expect(counted.value == 1)
+        #expect(try c.scanNow(rootID: env.rootID).hasChanges == false)
+    }
+
+    @Test func eventsAfterStopAreIgnored() throws {
+        let env = try Env(); defer { env.close() }
+        let c = env.coordinator()
+        try c.start(reconcileOnStart: false)
+        c.stop()
+        env.fs.addFile("/Fake/photos/a.jpg", size: 1)
+        c.handle([FileChange(path: "/Fake/photos/a.jpg")])
+        #expect(c.flush().isEmpty)
+        #expect(try env.paths() == [])
+        #expect(throws: CancellationError.self) { try c.scanNow(rootID: env.rootID) }
+    }
+
+    @Test func stopWaitsForTheScanInProgressAndCutsItShort() throws {
+        let env = try Env(); defer { env.close() }
+        for d in 0 ..< 200 { for f in 0 ..< 5 { env.fs.addFile("/Fake/photos/d\(d)/f\(f).jpg", size: 1) } }
+        let slow = SlowFileSystem(env.fs, delay: 0.001)
+        let c = IndexCoordinator(library: env.library, fileSystem: slow, source: env.source, options: ScanOptions(batchSize: 5),
+                                 debounce: 0.05, reconcileInterval: 3600)
+        try c.start()                                   // queues a full scan of the root
+        Thread.sleep(forTimeInterval: 0.05)             // let it get going
+        c.stop()                                        // returns only once the scan has stopped
+        let afterStop = try env.paths().count
+        #expect(afterStop < 1000)
+        Thread.sleep(forTimeInterval: 0.2)
+        #expect(try env.paths().count == afterStop)
+    }
+
+    @Test func aCancelledScanStopsBeforeWritingAndMarksNothingMissing() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/a.jpg", size: 1)
+        try env.library.scan(rootID: env.rootID, fileSystem: env.fs)
+        env.fs.removeItem("/Fake/photos/a.jpg")
+        env.fs.addFile("/Fake/photos/b.jpg", size: 1)
+        #expect(throws: CancellationError.self) {
+            try env.library.scan(rootID: env.rootID, fileSystem: env.fs, options: ScanOptions(isCancelled: { true }))
+        }
+        #expect(try env.paths() == ["a.jpg"])
+        #expect(try env.library.files(rootID: env.rootID, includeMissing: true).allSatisfy { $0.missingSince == nil })
+    }
+
     // MARK: Planning
 
     private let roots: [(Int64, String)] = [(1, "/Fake/photos"), (2, "/Fake/docs")]
@@ -173,6 +232,35 @@ final class ScanLog: @unchecked Sendable {
     private var entries: [(Int64, ScanResult)] = []
     func add(_ id: Int64, _ r: ScanResult) { lock.withLock { entries.append((id, r)) } }
     var count: Int { lock.withLock { entries.count } }
+}
+
+final class CountLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = 0
+    func set(_ n: Int) { lock.withLock { last = n } }
+    var value: Int { lock.withLock { last } }
+}
+
+/// Wraps a filesystem and slows directory listings, so a scan takes long enough to be interrupted.
+final class SlowFileSystem: FileSystem, @unchecked Sendable {
+    let base: FileSystem
+    let delay: TimeInterval
+    init(_ base: FileSystem, delay: TimeInterval) { self.base = base; self.delay = delay }
+    func volume(containing path: String) -> VolumeInfo? { base.volume(containing: path) }
+    func mountedVolume(withID id: String) -> VolumeInfo? { base.mountedVolume(withID: id) }
+    func isInSyncedFolder(_ path: String) -> Bool { base.isInSyncedFolder(path) }
+    func exists(_ path: String) -> Bool { base.exists(path) }
+    func metadata(at path: String) throws -> FileMetadata { try base.metadata(at: path) }
+    func contentsOfDirectory(at path: String) throws -> [String] {
+        Thread.sleep(forTimeInterval: delay)
+        return try base.contentsOfDirectory(at: path)
+    }
+    func createDirectory(at path: String) throws { try base.createDirectory(at: path) }
+    func readFile(at path: String) throws -> Data { try base.readFile(at: path) }
+    func readRange(at path: String, offset: Int64, length: Int) throws -> Data { try base.readRange(at: path, offset: offset, length: length) }
+    func writeFile(_ data: Data, to path: String) throws { try base.writeFile(data, to: path) }
+    func createFileExclusively(_ data: Data, at path: String) throws { try base.createFileExclusively(data, at: path) }
+    func removeMilesOwnedFile(at path: String) throws { try base.removeMilesOwnedFile(at: path) }
 }
 
 final class PathLog: @unchecked Sendable {

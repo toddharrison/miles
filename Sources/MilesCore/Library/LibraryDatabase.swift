@@ -5,7 +5,7 @@ import GRDB
 enum LibraryDatabase {
     /// Highest schema version this build understands. Bump with every migration added below,
     /// and add the migration. An older app refuses a database with a higher version (ADR 0012).
-    static let currentSchemaVersion = 7
+    static let currentSchemaVersion = 8
 
     static let metaSchemaVersionKey = "schema_version"
     static let metaLibraryIDKey = "library_id"
@@ -293,6 +293,13 @@ enum LibraryDatabase {
                 t.column("sourceModified", .datetime).notNull()
                 t.column("createdAt", .datetime).notNull()
             }
+        }
+
+        migrator.registerMigration("v8-scan-defaults") { db in
+            // ADR 0022: hidden folders and the home Library are skipped unless a root opts in.
+            try db.alter(table: "root") { t in t.add(column: "includeHidden", .boolean).notNull().defaults(to: false) }
+            // A folder indexed as one item (a package). Size 0; never hashed, fingerprinted or read.
+            try db.alter(table: "file") { t in t.add(column: "isFolder", .boolean).notNull().defaults(to: false) }
         }
 
         return migrator

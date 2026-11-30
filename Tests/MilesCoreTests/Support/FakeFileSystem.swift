@@ -84,6 +84,12 @@ final class FakeFileSystem: FileSystem, @unchecked Sendable {
     }
 
     /// Simulates a removal by the user outside Miles (tests only).
+    /// Makes a folder (creating it if needed) that macOS presents as one file, as Finder does for packages.
+    func addPackage(_ path: String) {
+        try? createDirectory(at: path)
+        lock.withLock { nodes[path]?.meta.isPackage = true }
+    }
+
     func removeItem(_ path: String) {
         lock.withLock { for key in nodes.keys where key == path || key.hasPrefix(path + "/") { nodes.removeValue(forKey: key) } }
     }

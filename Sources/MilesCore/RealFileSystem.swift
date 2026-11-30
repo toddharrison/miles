@@ -113,14 +113,20 @@ public final class RealFileSystem: FileSystem, @unchecked Sendable {
         guard lstat(path, &st) == 0 else { throw map(errno, path) }
         let volumeIdentity = volumeID(forDevice: st.st_dev, path: path)
         let modified = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec) + TimeInterval(st.st_mtimespec.tv_nsec) / 1e9)
+        let isDirectory = (st.st_mode & S_IFMT) == S_IFDIR
+        let isDataless = (st.st_flags & Self.sfDataless) != 0
+        // Asked only of local directories: the package flag comes from the bundle bit and the declared types, not from content.
+        let isPackage = isDirectory && !isDataless
+            && ((try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false)
         return FileMetadata(
             size: Int64(st.st_size),
             modified: modified,
-            isDirectory: (st.st_mode & S_IFMT) == S_IFDIR,
+            isDirectory: isDirectory,
             volumeID: volumeIdentity,
             fileID: UInt64(st.st_ino),
-            isDataless: (st.st_flags & Self.sfDataless) != 0,
-            isSymlink: (st.st_mode & S_IFMT) == S_IFLNK
+            isDataless: isDataless,
+            isSymlink: (st.st_mode & S_IFMT) == S_IFLNK,
+            isPackage: isPackage
         )
     }
 

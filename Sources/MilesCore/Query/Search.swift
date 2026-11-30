@@ -14,16 +14,12 @@ extension Library {
         let folder = folders.sqlClause()
         return try database.read { db in
             var sql = """
-                SELECT file.id, file.rootID, file.relativePath, file.size, file.modified, file.kind, file.icloudStatus, file.missingSince
+                SELECT \(Self.indexedFileColumns)
                 FROM file WHERE (\(compiled.whereSQL))\(folder.map { " AND " + $0.sql } ?? "") ORDER BY \(compiled.orderSQL)
                 """
             var args = compiled.arguments + (folder?.arguments ?? [])
             if let limit { sql += " LIMIT ? OFFSET ?"; args.append(limit.databaseValue); args.append(offset.databaseValue) }
-            return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map {
-                IndexedFile(id: $0["id"], rootID: $0["rootID"], relativePath: $0["relativePath"], size: $0["size"],
-                            modified: $0["modified"], kind: $0["kind"], icloudStatus: $0["icloudStatus"],
-                            missingSince: $0["missingSince"])
-            }
+            return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map(Self.indexedFile)
         }
     }
 

@@ -23,7 +23,8 @@ public struct MetadataJobHandler: JobHandler {
 
         var info: MediaInfo?
         var complete = true
-        if let fileKind, [.image, .video, .audio].contains(fileKind) {
+        // A folder item (a package) has no content Miles reads (ADR 0022).
+        if let fileKind, [.image, .video, .audio].contains(fileKind), !file.isFolder {
             if let path = try? library.absolutePath(of: file, fileSystem: fileSystem),
                let live = try? fileSystem.metadata(at: path), !live.isDataless {
                 // A file that cannot be read (damaged, odd format) gets no content tags; trying again would not help.

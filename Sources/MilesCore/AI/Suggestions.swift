@@ -145,7 +145,7 @@ extension Library {
                 SELECT ?, f.id, 'queued', 0, ?, ? FROM file f
                 JOIN root ro ON ro.id = f.rootID
                 LEFT JOIN file_layer_run r ON r.fileID = f.id AND r.layer = ?
-                WHERE f.missingSince IS NULL AND f.icloudStatus = 'local' AND \(kindFilter)
+                WHERE f.missingSince IS NULL AND f.icloudStatus = 'local' AND f.isFolder = 0 AND \(kindFilter)
                   AND (r.fileID IS NULL OR r.version <> ? OR r.sourceSize <> f.size OR r.sourceModified <> f.modified)
                   \(rootID == nil ? "" : "AND f.rootID = ?")
                 ORDER BY f.id

@@ -1,6 +1,6 @@
 # 0001. Managed and unmanaged directories
 
-- Status: accepted, amended by [0007](0007-duplicate-detection-and-resolution.md) (unmanaged roots may be changed by explicit, user-initiated actions)
+- Status: accepted, amended by [0007](0007-duplicate-detection-and-resolution.md) (unmanaged roots may be changed by explicit, user-initiated actions) and by [0022](0022-scan-defaults-and-folders-as-one-item.md) (hidden folders, apps and packages: what a root's scan covers)
 - Date: 2026-11-06
 
 ## Context

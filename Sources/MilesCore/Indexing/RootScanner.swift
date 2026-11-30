@@ -18,13 +18,21 @@ public struct ScanOptions: Sendable {
     public var batchSize: Int
     /// Called after each batch is written, with the number of files indexed so far in this scan. May run on any thread.
     public var progress: (@Sendable (Int) -> Void)?
+    /// Checked before each directory is read. When it returns true the scan throws `CancellationError`: batches
+    /// already written stay, and nothing is marked missing, since the walk did not finish.
+    public var isCancelled: (@Sendable () -> Bool)?
+    /// The home folder's Library, skipped (by identity) unless the root includes hidden folders (ADR 0022).
+    public var homeLibraryPath: String?
 
     public init(gracePeriod: TimeInterval = 30 * 24 * 3600, batchSize: Int = 1000, now: @escaping @Sendable () -> Date = { Date() },
-                progress: (@Sendable (Int) -> Void)? = nil) {
+                progress: (@Sendable (Int) -> Void)? = nil, isCancelled: (@Sendable () -> Bool)? = nil,
+                homeLibraryPath: String? = NSHomeDirectory() + "/Library") {
         self.gracePeriod = gracePeriod
         self.batchSize = batchSize
         self.now = now
         self.progress = progress
+        self.isCancelled = isCancelled
+        self.homeLibraryPath = homeLibraryPath
     }
 }
 
@@ -42,6 +50,9 @@ public struct ScanResult: Equatable, Sendable {
     public var skippedDirectories: [String] = []
     /// True if so many directories were skipped that missing-file bookkeeping was not attempted.
     public var missingCheckSkipped = false
+
+    /// True if the scan changed the index at all.
+    public var hasChanges: Bool { added + updated + moved + markedMissing + removed > 0 }
 }
 
 extension Library {
@@ -60,6 +71,8 @@ private struct PendingEntry {
     var name: String
     var path: String
     var meta: FileMetadata
+    /// A folder indexed as one item (ADR 0022).
+    var isFolder = false
 }
 
 private struct ExistingRow {
@@ -69,6 +82,7 @@ private struct ExistingRow {
     var fileID: Int64
     var volumeID: String
     var icloudStatus: String
+    var isFolder: Bool
 }
 
 private final class RootScan {
@@ -86,6 +100,9 @@ private final class RootScan {
     /// Identities of Miles' own folders (`Library.ownFolders`) that exist. By identity, not path, so a
     /// differently spelled or cased path to the same folder is still recognised.
     var ownFolders: Set<String> = []
+    /// Index hidden folders and the home Library in this root (ADR 0022).
+    var includeHidden = false
+    var homeLibrary: String?
     var start = Date()
     var mayHaveCandidates = false
     var candidateRootPaths: [Int64: String?] = [:]
@@ -102,11 +119,12 @@ private final class RootScan {
 
     func run() throws -> ScanResult {
         guard let row = try library.database.read({ db in
-            try Row.fetchOne(db, sql: "SELECT volumeID, relativePath, exclusions FROM root WHERE id = ?", arguments: [rootID])
+            try Row.fetchOne(db, sql: "SELECT volumeID, relativePath, exclusions, includeHidden FROM root WHERE id = ?", arguments: [rootID])
         }) else { throw LibraryError.invalidRoot("root \(rootID)") }
 
         let location = VolumeLocation(volumeID: row["volumeID"], relativePath: row["relativePath"])
         exclusions = Exclusions.decode(row["exclusions"])
+        includeHidden = row["includeHidden"]
         rootVolumeID = location.volumeID
 
         var startRelative = ""
@@ -126,10 +144,31 @@ private final class RootScan {
         }
         rootPath = path
         ownFolders = Set(library.ownFolders.compactMap { try? fs.metadata(at: $0) }.filter(\.isDirectory).map(Self.identity))
+        if !includeHidden, let home = options.homeLibraryPath, let meta = try? fs.metadata(at: home), meta.isDirectory {
+            homeLibrary = Self.identity(meta)
+        }
         return try walk(startRelative: startRelative)
     }
 
     private static func identity(_ meta: FileMetadata) -> String { "\(meta.volumeID):\(meta.fileID)" }
+
+    private enum FolderRule { case walk, skip, oneItem }
+
+    /// What the scan does with a folder below the root (ADR 0022): apps and Miles' own folders are never
+    /// indexed, hidden folders and the home Library only when the root includes them, packages are one item.
+    private func rule(forFolder name: String, _ meta: FileMetadata) -> FolderRule {
+        let id = Self.identity(meta)
+        if ownFolders.contains(id) || Exclusions.isApplicationBundle(name: name) { return .skip }
+        if !includeHidden && (name.hasPrefix(".") || id == homeLibrary) { return .skip }
+        if Exclusions.isPackage(name: name, metadata: meta) { return .oneItem }
+        return .walk
+    }
+
+    private func folderItem(relativePath: String, name: String, path: String, meta: FileMetadata) -> PendingEntry {
+        var meta = meta
+        meta.size = 0       // not walked into, so its parts are not added up
+        return PendingEntry(relativePath: relativePath, name: name, path: path, meta: meta, isFolder: true)
+    }
 
     private func walk(startRelative: String) throws -> ScanResult {
         start = library.scanClock.next(after: options.now())
@@ -137,15 +176,24 @@ private final class RootScan {
             try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM file WHERE lastSeen < ?)", arguments: [start]) ?? false
         }
 
-        // Nothing under an excluded path is ever indexed, whatever started the scan.
+        // Nothing under an excluded path is ever indexed, whatever started the scan: nor inside Miles' own data (its
+        // database writes report as file events here), an app or a skipped hidden folder. A change inside a package
+        // rescans the package's own row.
+        var startRelative = startRelative
+        var startIsFolderItem = false
         if !startRelative.isEmpty {
             var prefix = ""
             for component in startRelative.split(separator: "/") {
                 prefix += (prefix.isEmpty ? "" : "/") + component
-                if exclusions.excludes(name: String(component), relativePath: prefix) { return result }
-                // Nor is anything inside Miles' own data. Its database writes report as file events here.
-                if !ownFolders.isEmpty, let meta = try? fs.metadata(at: rootPath + "/" + prefix), meta.isDirectory,
-                   ownFolders.contains(Self.identity(meta)) { return result }
+                let name = String(component)
+                if exclusions.excludes(name: name, relativePath: prefix) { return result }
+                guard let meta = try? fs.metadata(at: rootPath + "/" + prefix), meta.isDirectory, !meta.isSymlink else { continue }
+                switch rule(forFolder: name, meta) {
+                case .skip: return result
+                case .oneItem: startRelative = prefix; startIsFolderItem = true
+                case .walk: continue
+                }
+                break
             }
         }
 
@@ -169,6 +217,8 @@ private final class RootScan {
             let meta = try fs.metadata(at: startPath)
             if meta.isSymlink {
                 // Not indexed, not followed.
+            } else if meta.isDirectory && startIsFolderItem {
+                buffer.append(folderItem(relativePath: startRelative, name: (startPath as NSString).lastPathComponent, path: startPath, meta: meta))
             } else if meta.isDirectory {
                 if meta.isDataless || meta.volumeID != rootVolumeID { skipped.append(startRelative) }
                 else { stack.append((startPath, startRelative)) }
@@ -186,6 +236,7 @@ private final class RootScan {
 
         while let (dir, relDir) = stack.popLast() {
             try Task.checkCancellation()
+            if options.isCancelled?() == true { throw CancellationError() }
             let names: [String]
             do { names = try fs.contentsOfDirectory(at: dir) }
             catch FileSystemError.notFound { continue }
@@ -202,11 +253,18 @@ private final class RootScan {
                 catch { skipped.append(rel); continue }
                 if meta.isSymlink { continue }
                 if meta.isDirectory {
-                    // Miles' own data (this library's folder, the holdback) is not the user's files.
-                    if ownFolders.contains(Self.identity(meta)) { continue }
-                    // Listing a dataless directory could download it; another volume is not this root's.
-                    if meta.isDataless || meta.volumeID != rootVolumeID { skipped.append(rel) }
-                    else { stack.append((path, rel)) }
+                    // Another volume is not this root's.
+                    if meta.volumeID != rootVolumeID { skipped.append(rel); continue }
+                    switch rule(forFolder: name, meta) {
+                    case .skip:
+                        continue
+                    case .oneItem:
+                        buffer.append(folderItem(relativePath: rel, name: name, path: path, meta: meta))
+                        if buffer.count >= options.batchSize { try flush() }
+                    case .walk:
+                        // Listing a dataless directory could download it.
+                        if meta.isDataless { skipped.append(rel) } else { stack.append((path, rel)) }
+                    }
                 } else {
                     buffer.append(PendingEntry(relativePath: rel, name: name, path: path, meta: meta))
                     if buffer.count >= options.batchSize { try flush() }
@@ -229,13 +287,13 @@ private final class RootScan {
             var args: [DatabaseValueConvertible] = [rootID]
             args.append(contentsOf: chunk.map(\.relativePath))
             let rows = try Row.fetchAll(db, sql: """
-                SELECT id, relativePath, size, modified, fileID, volumeID, icloudStatus
+                SELECT id, relativePath, size, modified, fileID, volumeID, icloudStatus, isFolder
                 FROM file WHERE rootID = ? AND relativePath IN (\(marks))
                 """, arguments: StatementArguments(args))
             for row in rows {
                 existing[row["relativePath"]] = ExistingRow(
                     id: row["id"], size: row["size"], modified: row["modified"],
-                    fileID: row["fileID"], volumeID: row["volumeID"], icloudStatus: row["icloudStatus"])
+                    fileID: row["fileID"], volumeID: row["volumeID"], icloudStatus: row["icloudStatus"], isFolder: row["isFolder"])
             }
         }
 
@@ -249,11 +307,12 @@ private final class RootScan {
                 let sameContent = row.size == entry.meta.size
                     && abs(row.modified.timeIntervalSince(entry.meta.modified)) < 0.002
                     && row.fileID == fileID && row.volumeID == entry.meta.volumeID
-                if sameContent && row.icloudStatus == status {
+                if sameContent && row.icloudStatus == status && row.isFolder == entry.isFolder {
                     unchangedIDs.append(row.id)
                     result.unchanged += 1
                 } else {
-                    try updateRow(db, id: row.id, entry: entry, kind: kind, status: status, fileID: fileID, clearHashes: !sameContent)
+                    try updateRow(db, id: row.id, entry: entry, kind: kind, status: status, fileID: fileID,
+                                  clearHashes: !sameContent || entry.isFolder)
                     result.updated += 1
                 }
                 continue
@@ -262,20 +321,21 @@ private final class RootScan {
             if mayHaveCandidates, let moved = try rematch(db, entry: entry) {
                 try db.execute(sql: """
                     UPDATE file SET rootID = ?, relativePath = ?, volumeID = ?, fileID = ?, size = ?, modified = ?, kind = ?,
-                        icloudStatus = ?, lastSeen = ?, missingSince = NULL,
+                        icloudStatus = ?, isFolder = ?, lastSeen = ?, missingSince = NULL,
                         partialHash = CASE WHEN ? THEN partialHash END, fullHash = CASE WHEN ? THEN fullHash END
                     WHERE id = ?
                     """, arguments: [rootID, entry.relativePath, entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified,
-                                     kind, status, start, moved.contentUnchanged, moved.contentUnchanged, moved.id])
+                                     kind, status, entry.isFolder, start, moved.contentUnchanged && !entry.isFolder,
+                                     moved.contentUnchanged && !entry.isFolder, moved.id])
                 result.moved += 1
                 continue
             }
 
             try db.execute(sql: """
-                INSERT INTO file (rootID, relativePath, volumeID, fileID, size, modified, kind, icloudStatus, firstSeen, lastSeen)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO file (rootID, relativePath, volumeID, fileID, size, modified, kind, icloudStatus, isFolder, firstSeen, lastSeen)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [rootID, entry.relativePath, entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified,
-                                 kind, status, start, start])
+                                 kind, status, entry.isFolder, start, start])
             result.added += 1
         }
 
@@ -292,12 +352,12 @@ private final class RootScan {
     private func updateRow(_ db: Database, id: Int64, entry: PendingEntry, kind: String, status: String,
                            fileID: Int64, clearHashes: Bool) throws {
         try db.execute(sql: """
-            UPDATE file SET volumeID = ?, fileID = ?, size = ?, modified = ?, kind = ?, icloudStatus = ?,
+            UPDATE file SET volumeID = ?, fileID = ?, size = ?, modified = ?, kind = ?, icloudStatus = ?, isFolder = ?,
                 lastSeen = ?, missingSince = NULL,
                 partialHash = CASE WHEN ? THEN NULL ELSE partialHash END,
                 fullHash = CASE WHEN ? THEN NULL ELSE fullHash END
             WHERE id = ?
-            """, arguments: [entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified, kind, status, start,
+            """, arguments: [entry.meta.volumeID, fileID, entry.meta.size, entry.meta.modified, kind, status, entry.isFolder, start,
                              clearHashes, clearHashes, id])
     }
 
@@ -322,7 +382,7 @@ private final class RootScan {
         }
 
         // By content: only for readable local files with candidates of the same size that already have a hash.
-        guard !entry.meta.isDataless, entry.meta.size > 0 else { return nil }
+        guard !entry.isFolder, !entry.meta.isDataless, entry.meta.size > 0 else { return nil }
         let bySize = try Row.fetchAll(db, sql: """
             SELECT id, rootID, relativePath, fullHash FROM file
             WHERE size = ? AND fullHash IS NOT NULL AND lastSeen < ?
