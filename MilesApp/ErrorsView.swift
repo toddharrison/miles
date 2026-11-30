@@ -157,9 +157,11 @@ struct ErrorsView: View {
             return .handled
         }
         .sheet(item: $errors.preview) { preview in
-            ChangePreviewSheet(preview: preview) { changed in
+            ChangePreviewSheet(preview: preview) { result in
+                let changed = result?.changedFiles == true
                 errors.previewClosed(changed: changed)
                 if changed { selection = [] }
+                model.finished(result)
             }
         }
     }

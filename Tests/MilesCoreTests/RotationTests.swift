@@ -57,6 +57,18 @@ struct RotationTests {
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
+    @Test func aSmallRotationWithTheOriginalHeldAppliesAtOnce() throws {
+        let e = try ManagedTests.Env(managed: false, rule: nil)
+        e.add("a.jpg", Self.photo()); e.add("b.png", Data("not an image".utf8)); try e.env.scan()
+        let one = try e.library.planRotation(fileIDs: [try e.id("a.jpg")], quarterTurnsClockwise: 1, fileSystem: e.fs, transcoder: e.t)
+        #expect(one.appliesAtOnce)
+        let withSkip = try e.library.planRotation(fileIDs: [try e.id("a.jpg"), try e.id("b.png")], quarterTurnsClockwise: 1, fileSystem: e.fs, transcoder: e.t)
+        #expect(!withSkip.skipped.isEmpty && !withSkip.appliesAtOnce)
+        try e.library.setHoldback(days: nil, releaseImmediately: true, forRoot: e.env.rootID)
+        let released = try e.library.planRotation(fileIDs: [try e.id("a.jpg")], quarterTurnsClockwise: 1, fileSystem: e.fs, transcoder: e.t)
+        #expect(released.originalsReleasedImmediately == 1 && !released.appliesAtOnce)
+    }
+
     @Test func undoPutsTheOriginalBack() throws {
         let e = try ManagedTests.Env(managed: false, rule: nil)
         e.add("a.jpg", Self.photo()); try e.env.scan()

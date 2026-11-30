@@ -51,9 +51,9 @@ struct ManagedRootSheet: View {
         .frame(minWidth: 520, minHeight: 460)
         .onAppear(perform: loadDraft)
         .sheet(item: $preview) { preview in
-            ChangePreviewSheet(preview: preview) { changed in
+            ChangePreviewSheet(preview: preview) { result in
                 self.preview = nil
-                if changed { model.filesChanged() }
+                model.finished(result)
             }
         }
     }
@@ -174,9 +174,10 @@ struct MoveRenameSheet: View {
             if !canRename { mode = .move }
         }
         .sheet(item: $preview) { preview in
-            ChangePreviewSheet(preview: preview) { changed in
+            ChangePreviewSheet(preview: preview) { result in
                 self.preview = nil
-                if changed { model.filesChanged(); onClose() }
+                model.finished(result)
+                if result?.changedFiles == true { onClose() }
             }
         }
     }

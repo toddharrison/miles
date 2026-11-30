@@ -77,7 +77,6 @@ struct OperationsView: View {
     @State private var ops: OperationsModel
     @State private var tab = Tab.journal
     @State private var selectedBatch: String?
-    @State private var confirmUndo: OperationBatchInfo?
     @State private var confirmRelease: ReleaseRequest?
     let onClose: () -> Void
 
@@ -116,12 +115,6 @@ struct OperationsView: View {
         .frame(minWidth: 760, minHeight: 480)
         .onAppear { ops.load() }
         .onChange(of: selectedBatch) { _, batch in ops.showDetail(batch) }
-        .confirmationDialog("Undo this batch?", isPresented: Binding(get: { confirmUndo != nil }, set: { if !$0 { confirmUndo = nil } }), presenting: confirmUndo) { info in
-            Button("Undo \(info.done) Changes") { ops.undo(info.batch) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Files go back where they were. Miles stops at any file that changed since, and tells you why.")
-        }
         .confirmationDialog("Send originals to the Trash now?", isPresented: Binding(get: { confirmRelease != nil }, set: { if !$0 { confirmRelease = nil } }), presenting: confirmRelease) { request in
             Button("Send \(request.count) to Trash", role: .destructive) { ops.release(batch: request.batch, operationID: request.operationID) }
             Button("Cancel", role: .cancel) {}
@@ -145,7 +138,9 @@ struct OperationsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Undo…") { confirmUndo = info }.disabled(!info.canUndo || ops.busy)
+                    // Undo is the safe direction, so it runs at once and reports (UI-4).
+                    Button("Undo") { ops.undo(info.batch) }.disabled(!info.canUndo || ops.busy)
+                        .help("Put these files back. Miles stops at any file that changed since, and says why")
                 }
                 .tag(info.batch)
             }

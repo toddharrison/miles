@@ -161,9 +161,9 @@ struct DuplicatesView: View {
             if comparing && selectedGroup == nil { comparing = false }
         }
         .sheet(item: $dups.preview) { preview in
-            ChangePreviewSheet(preview: preview) { changed in
-                dups.previewClosed(changed: changed)
-                if changed { model.filesChanged() }
+            ChangePreviewSheet(preview: preview) { result in
+                dups.previewClosed(changed: result?.changedFiles == true)
+                model.finished(result)
             }
         }
         .alert("Something went wrong", isPresented: Binding(get: { dups.errorMessage != nil }, set: { if !$0 { dups.errorMessage = nil } })) {

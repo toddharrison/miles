@@ -247,11 +247,11 @@ You said the GUI is awkward, and named repeated confirmations and working throug
 
 | ID | Proposal |
 |---|---|
-| UI-1 | **Four levels of caution, by what can be lost.** (a) Nothing on disk changes (tags, review decisions, marking a group reviewed, the folder filter): never a confirmation. (b) A small, fully undoable action on files you are looking at: applies at once, with Undo. (c) A bulk action, or one whose undo is limited: the preview sheet, once. (d) An action that ends undo or discards Miles' data (releasing held originals, deleting a library, taking over a lock, restoring a backup): a confirmation that states the consequence. |
-| UI-2 | **Agreed 2026-11-25.** **Level (b): apply at once, with Undo.** Trash or rotate from the grid, up to 20 files, nothing skipped, originals kept: it runs immediately. A bar at the bottom says "Moved 3 files to the Trash · Undo", and ⌘Z undoes it. The journal, the re-check of each file and the kept-copy check are unchanged. **Needs an ADR**: ADRs 0004, 0018 and 0020 say the preview sheet comes first for every such action. |
-| UI-3 | **The preview sheet closes itself on success.** The result goes to the same bottom bar, with Undo. The sheet stays open only to show what failed. |
-| UI-4 | **Undo never asks.** It runs and reports. |
-| UI-5 | **The preview sheet leads with the decision**: one sentence ("Trash 212 copies, keep 212, free 8.2 GB; 3 skipped"), then the skips and their reasons, with the full file list folded away below. |
+| UI-1 | *Done 2026-11-30.* **Four levels of caution, by what can be lost.** (a) Nothing on disk changes (tags, review decisions, marking a group reviewed, the folder filter): never a confirmation. (b) A small, fully undoable action on files you are looking at: applies at once, with Undo. (c) A bulk action, or one whose undo is limited: the preview sheet, once. (d) An action that ends undo or discards Miles' data (releasing held originals, deleting a library, taking over a lock, restoring a backup): a confirmation that states the consequence. |
+| UI-2 | *Done 2026-11-30.* **Agreed 2026-11-25.** **Level (b): apply at once, with Undo.** Trash or rotate from the grid, up to 20 files, nothing skipped, originals kept: it runs immediately. A bar at the bottom says "Moved 3 files to the Trash · Undo", and ⌘Z undoes it. The journal, the re-check of each file and the kept-copy check are unchanged. Decided in [ADR 0023](decisions/0023-confirmation-by-risk.md) (accepted 2026-11-30), amending 0007, 0018 and 0020, which say the preview sheet comes first for every such action. |
+| UI-3 | *Done 2026-11-30.* **The preview sheet closes itself on success.** The result goes to the same bottom bar, with Undo. The sheet stays open only to show what failed. |
+| UI-4 | *Done 2026-11-30.* **Undo never asks.** It runs and reports. |
+| UI-5 | *Done 2026-11-30.* **The preview sheet leads with the decision**: one sentence ("Trash 212 copies, keep 212, free 8.2 GB; 3 skipped"), then the skips and their reasons, with the full file list folded away below. |
 
 ### 5.3 Duplicates
 
@@ -302,6 +302,7 @@ Answered on 2026-11-30:
 - **Q1, the v1 cut:** accepted as written.
 - **Q11, P-1:** in v1 (now IDX-15). P-2 and P-5 are still open.
 - **ADR 0022** (scan defaults and folders as one item, IDX-12 to 14): accepted.
+- **ADR 0023** (confirmation by risk, UI-1 and UI-2): accepted.
 
 Answered on 2026-11-25:
 
@@ -322,7 +323,7 @@ Still open (numbers are kept from earlier drafts, so some are missing):
 - **Q11, P-2 and P-5.** In, out, or later for each? (P-1 is in.)
 - **Q12, the rest of the interface.** Which other screens feel wrong? You said you will review and say.
 
-Two ADRs are still needed before the agreed items are built: confirmation by risk (UI-2) and tags from document content (AUT-13). Scan defaults and folders as one item are ADR 0022, accepted 2026-11-30.
+Still needed before the agreed items are built: an ADR for tags from document content (AUT-13). Confirmation by risk (UI-2) is ADR 0023. Scan defaults and folders as one item are ADR 0022, accepted 2026-11-30.
 
 ## 8. Suggested order of work
 
@@ -330,7 +331,7 @@ Each step is shippable on its own. The order puts correctness of what already ex
 
 1. ~~**Wire up live indexing** (IDX-5) and **access detection** (IDX-15, was P-1)~~, done 2026-11-30.
 2. ~~**Scan defaults** (IDX-12, IDX-13) and marked folders (IDX-14)~~, done 2026-11-30 (ADR 0022).
-3. **Confirmations and duplicates** (UI-1 to UI-12), with the ADR for UI-2 first. This is the part of the interface you named.
+3. **Confirmations and duplicates** (UI-1 to UI-12). Confirmations (UI-1 to UI-5, ADR 0023) done 2026-11-30; duplicates (UI-6 to UI-12) next.
 4. **Main-window layout and Settings** (UI-13 to UI-18), which carries the CLI-only items into the app: per-root settings, rules and aliases, backup and restore, AI availability, registering an existing library (LIB-7).
 5. **Core gaps**: `created:` (IDX-9), video and document thumbnails (VIEW-3), tags from document content (AUT-13, ADR first), other libraries' folders (IDX-8).
 6. **Review by tag** (UI-19, UI-20) and **tag maintenance** (P-2, if accepted).

@@ -425,6 +425,9 @@ final class AppModel {
         indexRefreshScheduled = false
         indexContentChanged = false
         unreadableFolders = [:]
+        // Undo entries name batches of this library; another library's journal does not have them.
+        undoManager?.removeAllActions(withTarget: self)
+        notice = nil
         accessProblemRootID = nil
         accessProblemShown = []
         jobQueue?.stop()
@@ -556,7 +559,84 @@ final class AppModel {
     /// A preview waiting for the user to apply or cancel (rotation). The sheet shows it.
     var pendingPreview: ChangePreview?
 
-    /// Previews moving the selected files to the Trash (ADR 0020). Nothing moves until the user applies the preview.
+    // MARK: Results and Undo (ADR 0023)
+
+    /// What the last change to files did, shown in the bar at the bottom of the window with its Undo.
+    struct Notice: Identifiable, Equatable {
+        let id = UUID()
+        var message: String
+        var isWarning = false
+        /// The batch the bar's Undo takes back. Nil when there is nothing (left) to undo.
+        var undoBatch: String?
+        var help: String?
+    }
+    private(set) var notice: Notice?
+    private var noticeExpiry: Task<Void, Never>?
+    /// The window's undo manager, so ⌘Z and Edit > Undo take back Miles' last change to files.
+    weak var undoManager: UndoManager?
+
+    /// A change to files finished, from a preview sheet or at once. Reports it with Undo and reloads. Nil: cancelled.
+    func finished(_ result: ChangePreview.Result?) {
+        guard let result else { return }
+        let failed = result.failures.count
+        var message = result.message
+        if failed > 0 { message += " \(ChangePreview.count(failed, "file was", "files were")) not changed." }
+        show(Notice(message: message, isWarning: failed > 0, undoBatch: result.undoBatch, help: result.help))
+        if let batch = result.undoBatch, let undoManager {
+            undoManager.registerUndo(withTarget: self) { model in MainActor.assumeIsolated { model.undoBatch(batch) } }
+            undoManager.setActionName(result.actionName)
+        }
+        if result.changedFiles { filesChanged() }
+    }
+
+    /// Takes a batch back at once and says what happened. Undo is the safe direction, so it never asks (UI-4).
+    func undoBatch(_ batch: String) {
+        guard let library else { return }
+        let fs = fileSystem
+        Task {
+            let result = await Task.detached { Result { try library.undoBatch(batch, fileSystem: fs) } }.value
+            guard self.library === library else { return }
+            switch result {
+            case .success(let undo):
+                var message = undo.undone == 0 && undo.stoppedBecause == nil
+                    ? "That change was already undone."
+                    : "Undid \(ChangePreview.count(undo.undone, "change", "changes"))."
+                if let reason = undo.stoppedBecause { message += " Stopped: \(reason)" }
+                show(Notice(message: message, isWarning: undo.stoppedBecause != nil))
+                if undo.undone > 0 { filesChanged() }
+            case .failure(let error):
+                show(Notice(message: "Could not undo: \(error.localizedDescription)", isWarning: true))
+            }
+        }
+    }
+
+    func dismissNotice() { notice = nil }
+
+    private func show(_ new: Notice) {
+        notice = new
+        noticeExpiry?.cancel()
+        noticeExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(new.isWarning ? 30 : 12))
+            guard !Task.isCancelled, self?.notice?.id == new.id else { return }
+            self?.notice = nil
+        }
+    }
+
+    /// Runs a plan at once when it is small, complete and fully undoable (ADR 0023); otherwise opens the preview sheet.
+    private func applyOrPreview(_ preview: ChangePreview, library: Library) {
+        guard preview.appliesAtOnce else { pendingPreview = preview; return }
+        Task {
+            do {
+                let result = try await preview.apply()
+                if self.library === library { finished(result) }
+            } catch {
+                if self.library === library { show(Notice(message: error.localizedDescription, isWarning: true)) }
+            }
+        }
+    }
+
+    /// Moves the selected files to the Trash (ADR 0020, 0023): at once with Undo when it is up to 20 files and nothing is
+    /// skipped, otherwise after the preview.
     func trashSelection() {
         guard let library, !selectedFileIDs.isEmpty else { return }
         let ids = selectedFiles.map(\.id)
@@ -567,13 +647,14 @@ final class AppModel {
             }.value
             guard self.library === library else { return }
             switch result {
-            case .success(let p): pendingPreview = p
+            case .success(let p): applyOrPreview(p, library: library)
             case .failure(let error): errorMessage = error.localizedDescription
             }
         }
     }
 
-    /// Previews turning the selected images. Nothing changes until the user applies the preview.
+    /// Turns the selected images on disk: at once with Undo when it is small and the originals are held, otherwise
+    /// after the preview (ADR 0018, 0023).
     func rotateSelection(quarterTurnsClockwise turns: Int) {
         guard let library, !selectedFileIDs.isEmpty else { return }
         let ids = selectedFiles.filter { $0.kind == FileKind.image.rawValue }.map(\.id)
@@ -588,7 +669,7 @@ final class AppModel {
             }.value
             guard self.library === library else { return }
             switch result {
-            case .success(let p): pendingPreview = p
+            case .success(let p): applyOrPreview(p, library: library)
             case .failure(let error): errorMessage = error.localizedDescription
             }
         }

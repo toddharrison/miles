@@ -1,6 +1,6 @@
 # 0018. Rotating images on disk
 
-- Status: accepted
+- Status: accepted, amended by [0023](0023-confirmation-by-risk.md) (a small, fully undoable rotation applies at once, with Undo)
 - Date: 2026-11-07
 - Amends: [0004](0004-managed-root-operations.md) and [0006](0006-image-standardization.md) (the rule that file contents are rewritten only by standardization in managed roots)
 

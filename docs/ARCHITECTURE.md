@@ -9,7 +9,7 @@ Xcode project plus a local Swift package: `MilesCore` (logic, no SwiftUI or AppK
 ## Invariants
 
 **Files are precious (ADR 0001, 0004, 0006, 0007, 0021)**
-- Unmanaged roots are changed only by explicit, user-initiated, previewed, journaled actions. Miles never acts on them in the background.
+- Unmanaged roots are changed only by explicit, user-initiated, journaled actions, previewed unless they are small and fully undoable (then applied at once with Undo, ADR 0023). Miles never acts on them in the background.
 - Managed roots are opt-in. Move and rename only through user-approved actions. Image re-encoding only through standardization rules (ADR 0006).
 - Miles never deletes files directly. Removal goes to the Trash.
 - `.photoslibrary` packages and other app-owned libraries are never indexed or modified. Nor are apps (`.app`). Other packages are one item whose content Miles never reads (ADR 0022).

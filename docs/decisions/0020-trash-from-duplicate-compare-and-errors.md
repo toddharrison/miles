@@ -1,6 +1,6 @@
 # 0020. Trashing chosen files from the compare view and the errors list
 
-- Status: accepted
+- Status: accepted, amended by [0023](0023-confirmation-by-risk.md) (a small, fully undoable trash applies at once, with Undo)
 - Date: 2026-11-08
 - Amends: [0007](0007-duplicate-detection-and-resolution.md) and [0015](0015-ai-layers-and-fingerprints.md) (near-duplicate groups could not be resolved)
 

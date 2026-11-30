@@ -253,6 +253,20 @@ struct ResolutionTests {
         #expect(throws: OperationError.self) { try e.library.planTrash(fileIDs: [try e.id("a.jpg")], mergeTagsInto: try e.id("a.jpg"), fileSystem: e.fs) }
     }
 
+    @Test func aSmallCompleteTrashOfChosenFilesAppliesAtOnce() async throws {
+        let e = try Env()
+        for i in 0 ..< 21 { e.add("f\(i).jpg", DuplicateTests.bytes("x\(i)", count: 10 + i)) }
+        e.add("cloud.jpg", DuplicateTests.bytes("c", count: 5), dataless: true)
+        try e.env.scan()
+        let ids = try (0 ..< 21).map { try e.id("f\($0).jpg") }
+        #expect(try e.library.planTrash(fileIDs: Array(ids.prefix(20)), fileSystem: e.fs).appliesAtOnce)
+        #expect(try !e.library.planTrash(fileIDs: ids, fileSystem: e.fs).appliesAtOnce, "more than 20 files are previewed")
+        #expect(try !e.library.planTrash(fileIDs: [ids[0], try e.id("cloud.jpg")], fileSystem: e.fs).appliesAtOnce, "a skip is previewed")
+        #expect(try !e.library.planTrash(fileIDs: [ids[1]], keeping: ids[0], fileSystem: e.fs).appliesAtOnce, "a duplicate decision is previewed")
+        #expect(try !e.library.planTrash(fileIDs: [ids[1]], mergeTagsInto: ids[0], fileSystem: e.fs).appliesAtOnce)
+        #expect(try !e.library.planTrash(fileIDs: [try e.id("cloud.jpg")], fileSystem: e.fs).appliesAtOnce, "nothing to do is not applied")
+    }
+
     @Test func undoPutsEverythingBackAndTagsSurvive() async throws {
         let e = try await trio()
         let b = try e.id("sub/b.jpg")

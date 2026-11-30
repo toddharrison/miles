@@ -45,7 +45,7 @@ struct ThumbnailGrid: NSViewRepresentable {
         collection.onQuickLook = { [weak coordinator] in coordinator?.onQuickLook() }
         let menu = NSMenu()
         for (title, action) in [("Open", #selector(Coordinator.menuOpen)), ("Reveal in Finder", #selector(Coordinator.menuReveal)),
-                                ("Quick Look", #selector(Coordinator.menuQuickLook)), ("Move to Trash…", #selector(Coordinator.menuTrash))] {
+                                ("Quick Look", #selector(Coordinator.menuQuickLook)), ("Move to Trash", #selector(Coordinator.menuTrash))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = coordinator
             menu.addItem(item)

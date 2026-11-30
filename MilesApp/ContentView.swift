@@ -4,6 +4,8 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    /// The window's undo manager: Miles registers each change to files with it, so ⌘Z takes the last one back (ADR 0023).
+    @Environment(\.undoManager) private var undoManager
     @State private var showingAsk = false
     @State private var showingInspector = true
     @State private var showingTags = false
@@ -23,6 +25,9 @@ struct ContentView: View {
             detail
         }
         .frame(minWidth: 760, minHeight: 480)
+        .onAppear { model.undoManager = undoManager }
+        .onChange(of: undoManager) { _, manager in model.undoManager = manager }
+        .animation(.default, value: model.notice)
         .sheet(isPresented: $showingAsk) { AskView(model: model) }
         .sheet(isPresented: $showingDuplicates) {
             if let library = model.library { DuplicatesView(model: model, library: library) { showingDuplicates = false } }
@@ -37,9 +42,9 @@ struct ContentView: View {
             ManagedRootSheet(model: model, rootID: item.id) { managedRootID = nil }
         }
         .sheet(item: $model.pendingPreview) { preview in
-            ChangePreviewSheet(preview: preview) { changed in
+            ChangePreviewSheet(preview: preview) { result in
                 model.pendingPreview = nil
-                if changed { model.filesChanged() }
+                model.finished(result)
             }
         }
         .sheet(isPresented: $showingMoveRename) {
@@ -259,6 +264,7 @@ struct ContentView: View {
                               selection: model.selectedFileIDs, onSelect: { model.selectedFileIDs = $0 },
                               onOpen: { model.open($0) }, onOpenSelection: { model.openSelection() },
                               onReveal: { model.revealSelection() }, onTrash: { model.trashSelection() }, onQuickLook: { model.quickLookSelection() })
+                if let notice = model.notice { noticeBar(notice) }
                 Divider()
                 statusBar
             }
@@ -290,13 +296,13 @@ struct ContentView: View {
                         .help("Show the selected files in Finder (⇧⌘R)")
                     Button("Move to Trash", systemImage: "trash") { model.trashSelection() }
                         .keyboardShortcut(.delete, modifiers: .command).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Move the selected files to the Trash (⌘Delete). You see a preview first, and Undo from Operations puts them back")
+                        .help("Move the selected files to the Trash (⌘Delete). Up to 20 go at once, with Undo (⌘Z); more, or any Miles must skip, show a preview first")
                     Button("Rotate Left", systemImage: "rotate.left") { model.rotateSelection(quarterTurnsClockwise: -1) }
                         .keyboardShortcut("l", modifiers: [.command, .option]).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Rotate the selected images left on disk (⌥⌘L). You see a preview first, and Undo restores the original")
+                        .help("Rotate the selected images left on disk (⌥⌘L). Up to 20 turn at once, with Undo (⌘Z); more show a preview first")
                     Button("Rotate Right", systemImage: "rotate.right") { model.rotateSelection(quarterTurnsClockwise: 1) }
                         .keyboardShortcut("r", modifiers: [.command, .option]).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Rotate the selected images right on disk (⌥⌘R). You see a preview first, and Undo restores the original")
+                        .help("Rotate the selected images right on disk (⌥⌘R). Up to 20 turn at once, with Undo (⌘Z); more show a preview first")
                     Button("Analyze Again", systemImage: "wand.and.sparkles") { model.reanalyzeSelection() }
                         .disabled(model.selectedFileIDs.isEmpty)
                         .help("Run tags and AI on the selected files again. New suggestions replace pending ones; your tags and choices stay")
@@ -344,6 +350,26 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// The result of the last change to files, with its Undo (ADR 0023). Errors say what failed (UI-18).
+    private func noticeBar(_ notice: AppModel.Notice) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: notice.isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(notice.isWarning ? .yellow : .green)
+            Text(notice.message).font(.callout).lineLimit(2).textSelection(.enabled)
+                .help(notice.help ?? notice.message)
+            Spacer()
+            if let batch = notice.undoBatch {
+                Button("Undo") { model.dismissNotice(); model.undoBatch(batch) }
+                    .help("Take this change back (⌘Z)")
+            }
+            Button { model.dismissNotice() } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless).help("Dismiss")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.bar)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var statusBar: some View {

@@ -21,6 +21,11 @@ public struct RotationPlan: Sendable {
     public var isEmpty: Bool { steps.isEmpty }
     /// How many originals go straight to the Trash rather than waiting in the holdback. The preview must say so (ADR 0006).
     public var originalsReleasedImmediately: Int { steps.filter(\.releasesOriginalImmediately).count }
+    /// Up to 20 images, nothing skipped, every original kept in the holdback: it applies at once and is reported with
+    /// Undo (ADR 0023). A root that releases originals immediately is previewed, since Undo could not bring them back.
+    public var appliesAtOnce: Bool {
+        (1...TrashPlan.atOnceLimit).contains(steps.count) && skipped.isEmpty && originalsReleasedImmediately == 0
+    }
 }
 
 public struct RotationOutcome: Sendable {

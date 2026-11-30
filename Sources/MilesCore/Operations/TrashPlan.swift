@@ -15,6 +15,15 @@ public struct TrashPlan: Sendable {
 
     public var bytesFreed: Int64 { steps.reduce(0) { $0 + $1.bytes } }
     public var isEmpty: Bool { steps.isEmpty }
+
+    /// At most this many files are changed at once, with Undo, instead of after a preview (ADR 0023).
+    public static let atOnceLimit = 20
+
+    /// A plain trash of up to 20 chosen files with nothing skipped: it applies at once and is reported with Undo
+    /// (ADR 0023). Keeping a copy or merging tags makes it a duplicate decision, which is previewed.
+    public var appliesAtOnce: Bool {
+        (1...Self.atOnceLimit).contains(steps.count) && skipped.isEmpty && keepFileID == nil && mergeTagsInto == nil
+    }
 }
 
 extension Library {
