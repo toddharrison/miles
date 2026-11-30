@@ -47,6 +47,8 @@ struct InspectorView: View {
         if file.isFolder {
             // A package is indexed as one item and not walked into, so its size is not added up (ADR 0022).
             LabeledContent("Size", value: "Folder kept as one item")
+            Button("Index Contents Again") { model.unmarkFolderItem(file) }
+                .help("Index the files inside this folder again. Only for folders you chose to keep as one item, not packages")
         } else {
             LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
         }

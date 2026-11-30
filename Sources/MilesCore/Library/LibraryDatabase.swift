@@ -5,7 +5,7 @@ import GRDB
 enum LibraryDatabase {
     /// Highest schema version this build understands. Bump with every migration added below,
     /// and add the migration. An older app refuses a database with a higher version (ADR 0012).
-    static let currentSchemaVersion = 8
+    static let currentSchemaVersion = 9
 
     static let metaSchemaVersionKey = "schema_version"
     static let metaLibraryIDKey = "library_id"
@@ -300,6 +300,11 @@ enum LibraryDatabase {
             try db.alter(table: "root") { t in t.add(column: "includeHidden", .boolean).notNull().defaults(to: false) }
             // A folder indexed as one item (a package). Size 0; never hashed, fingerprinted or read.
             try db.alter(table: "file") { t in t.add(column: "isFolder", .boolean).notNull().defaults(to: false) }
+        }
+
+        migrator.registerMigration("v9-folder-items") { db in
+            // IDX-14: folders the user marked "treat as one item", as patterns (JSON array, see `FolderItemRules`).
+            try db.alter(table: "root") { t in t.add(column: "folderItems", .text).notNull().defaults(to: "[]") }
         }
 
         return migrator

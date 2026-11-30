@@ -59,6 +59,12 @@ struct ContentView: View {
         } message: { _ in
             Text("Your indexed files are never touched. The library folder holds Miles' index, tags, saved searches and backups. Moving it to the Trash loses them unless you put the folder back. Removing it from the list keeps the folder.")
         }
+        .alert("Miles cannot read some folders", isPresented: Binding(get: { model.accessProblemRootID != nil }, set: { if !$0 { model.accessProblemRootID = nil } })) {
+            Button("Open Privacy & Security") { model.openFullDiskAccessSettings(); model.accessProblemRootID = nil }
+            Button("OK", role: .cancel) { model.accessProblemRootID = nil }
+        } message: {
+            Text(accessProblemMessage)
+        }
         .alert("Library is open elsewhere", isPresented: Binding(get: { model.pendingTakeOver != nil }, set: { if !$0 { model.pendingTakeOver = nil } })) {
             Button("Take Over", role: .destructive) { model.confirmTakeOver() }
             Button("Cancel", role: .cancel) { model.pendingTakeOver = nil }
@@ -109,6 +115,14 @@ struct ContentView: View {
         }
     }
 
+    private var accessProblemMessage: String {
+        guard let id = model.accessProblemRootID, let root = model.roots.first(where: { $0.id == id }),
+              let folders = model.unreadableFolders[id] else { return "" }
+        let shown = folders.prefix(8).map { $0.isEmpty ? "(the folder itself)" : $0 }.joined(separator: "\n")
+        let more = folders.count > 8 ? "\nand \(folders.count - 8) more" : ""
+        return "In \(rootName(root)), Miles was not allowed to read:\n\n\(shown)\(more)\n\nTheir files are left in the index as they were. To index them, give Miles Full Disk Access in System Settings > Privacy & Security, then scan again."
+    }
+
     private func rootName(_ root: RootRecord) -> String {
         root.location.resolve(fileSystem: model.fileSystem).map { ($0 as NSString).lastPathComponent } ?? "Drive not mounted"
     }
@@ -120,6 +134,14 @@ struct ContentView: View {
         let label = HStack(spacing: 6) {
             if let node { FolderCheckbox(model: model, node: node) }
             Label(rootName(root), systemImage: "folder")
+            if let unreadable = model.unreadableFolders[root.id] {
+                Spacer(minLength: 4)
+                Button { model.accessProblemRootID = root.id } label: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                }
+                .buttonStyle(.borderless)
+                .help("Miles could not read \(unreadable.count == 1 ? "1 folder" : "\(unreadable.count) folders") here. Click for details")
+            }
         }
         .contextMenu { rootMenu(root) }
         if let node, !node.children.isEmpty {
@@ -145,6 +167,9 @@ struct ContentView: View {
             }
         }
         Button(root.isManaged ? "Managed Folder Settings…" : "Managed Mode…") { managedRootID = root.id }
+        if model.unreadableFolders[root.id] != nil {
+            Button("Folders Miles Cannot Read…") { model.accessProblemRootID = root.id }
+        }
         Divider()
         Button("Stop Indexing This Folder", role: .destructive) { model.removeRoot(root.id) }
     }
@@ -422,6 +447,10 @@ private struct FolderTreeRow: View {
             Label(node.name, systemImage: "folder")
             Spacer(minLength: 4)
             if node.fileCount > 0 { Text(node.fileCount.formatted()).font(.caption).foregroundStyle(.tertiary) }
+        }
+        .contextMenu {
+            Button("Keep as One Item") { model.markFolderAsOneItem(node.ref) }
+                .help("Index this folder as one entry you can tag, and stop indexing what is inside it")
         }
     }
 }

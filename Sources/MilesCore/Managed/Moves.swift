@@ -84,6 +84,9 @@ extension Library {
             var isExcluded = Exclusions.isIgnoredFileName(parts.last ?? "")
             for i in parts.indices where excluded.excludes(name: parts[i], relativePath: parts[...i].joined(separator: "/")) { isExcluded = true }
             guard !isExcluded else { skip("the destination is excluded from the index"); continue }
+            guard !Self.landsInsideOneItem(base: base, folders: parts.dropLast(), root: target, fileSystem: fs) else {
+                skip("Miles does not index files inside that folder (hidden, an app, a package or a folder kept as one item)"); continue
+            }
             guard !Self.passesThroughSymlink(base: base, relativePath: relative, fileSystem: fs) else {
                 skip("the destination passes through a symbolic link, which Miles does not follow"); continue
             }
@@ -105,6 +108,21 @@ extension Library {
         }
         let folder = (file.relativePath as NSString).deletingLastPathComponent
         return try planMoves([MoveRequest(fileID: fileID, toRelativePath: folder.isEmpty ? newName : folder + "/" + newName)], fileSystem: fs)
+    }
+
+    /// True if a folder on the way to the destination is one the scan skips or keeps as one item (ADR 0022), so a file
+    /// moved there would drop out of the index. Folders that do not exist yet are judged by name.
+    static func landsInsideOneItem(base: String, folders: ArraySlice<String>, root: RootRecord, fileSystem fs: FileSystem) -> Bool {
+        let items = FolderItemRules(patterns: root.folderItems)
+        var relative = ""
+        for name in folders {
+            relative += (relative.isEmpty ? "" : "/") + name
+            if Exclusions.isApplicationBundle(name: name) || (!root.includeHidden && name.hasPrefix(".")) { return true }
+            if items.match(name: name, relativePath: relative) != nil { return true }
+            let flagged = (try? fs.metadata(at: (base == "/" ? "" : base) + "/" + relative))?.isPackage ?? false
+            if flagged || Exclusions.packageExtensions.contains((name as NSString).pathExtension.lowercased()) { return true }
+        }
+        return false
     }
 
     /// True if a folder on the way to `relativePath` under `base` is a symbolic link. A move through one would

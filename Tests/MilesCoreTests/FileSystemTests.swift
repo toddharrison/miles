@@ -45,6 +45,14 @@ struct FakeFileSystemTests {
 struct RealFileSystemTests {
     let fs = RealFileSystem()
 
+    @Test func aFolderWithoutReadPermissionReportsPermissionDenied() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let dir = try tmp.subdirectory("locked")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: dir)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir) }
+        #expect(throws: FileSystemError.permissionDenied(dir)) { try fs.contentsOfDirectory(at: dir) }
+    }
+
     @Test func metadataAndExclusiveCreate() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let file = tmp.path + "/a.txt"

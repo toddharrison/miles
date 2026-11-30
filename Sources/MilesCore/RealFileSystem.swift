@@ -194,6 +194,7 @@ public final class RealFileSystem: FileSystem, @unchecked Sendable {
         case ENOENT: .notFound(path)
         case EEXIST: .alreadyExists(path)
         case ENOTDIR: .notADirectory(path)
+        case EACCES, EPERM: .permissionDenied(path)
         default: .other("\(path): \(String(cString: strerror(code)))")
         }
     }
@@ -203,6 +204,9 @@ public final class RealFileSystem: FileSystem, @unchecked Sendable {
         if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoSuchFileError || ns.code == NSFileNoSuchFileError {
             return .notFound(path)
         }
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoPermissionError { return .permissionDenied(path) }
+        if let posix = ns.userInfo[NSUnderlyingErrorKey] as? NSError, posix.domain == NSPOSIXErrorDomain,
+           posix.code == Int(EACCES) || posix.code == Int(EPERM) { return .permissionDenied(path) }
         return .other("\(path): \(error.localizedDescription)")
     }
 }

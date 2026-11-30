@@ -19,6 +19,11 @@ final class AppModel {
     /// A background scan changed the index; the grid and sidebar reload shortly, once for a burst of changes.
     private var indexRefreshScheduled = false
     private var indexContentChanged = false
+    /// Per root, the folders the last scans could not read, usually for want of Full Disk Access (P-1).
+    private(set) var unreadableFolders: [Int64: [String]] = [:]
+    /// A root whose unreadable folders are being shown. Set by the user, or once per root per session when they first appear.
+    var accessProblemRootID: Int64?
+    private var accessProblemShown: Set<Int64> = []
     /// Looks for new AI suggestions while the background queue works.
     private var suggestionPoll: Task<Void, Never>?
     private(set) var libraryName: String?
@@ -284,14 +289,70 @@ final class AppModel {
     /// Miles was closed. A scan that changed something queues the work it makes due and reloads the views.
     private func startIndexing(for library: Library) {
         let coordinator = IndexCoordinator(library: library, fileSystem: fileSystem, source: FSEventsChangeSource())
-        coordinator.onScan = { [weak self] _, result in
-            guard result.hasChanges else { return }
-            let content = result.updated + result.moved > 0
-            Task { @MainActor in self?.indexChanged(in: library, contentChanged: content) }
+        coordinator.onScan = { [weak self] rootID, result in
+            Task { @MainActor in self?.indexScanned(rootID: rootID, result: result, in: library) }
         }
         do { try coordinator.start() }
         catch { errorMessage = "Miles cannot watch your folders for changes: \(error.localizedDescription). Use Scan to update the index." }
         indexer = coordinator
+    }
+
+    private func indexScanned(rootID: Int64, result: ScanResult, in library: Library) {
+        guard self.library === library, result.rootAvailable else { return }
+        recordUnreadable(rootID: rootID, result: result)
+        if result.hasChanges { indexChanged(in: library, contentChanged: result.updated + result.moved > 0) }
+    }
+
+    /// A full scan replaces what is known about a root; a subtree scan replaces only what lies under its path.
+    private func recordUnreadable(rootID: Int64, result: ScanResult) {
+        var list = unreadableFolders[rootID] ?? []
+        switch result.scope {
+        case .full: list = result.unreadableDirectories
+        case .subtree(let path):
+            list.removeAll { $0 == path || $0.hasPrefix(path + "/") }
+            list = (list + result.unreadableDirectories).sorted()
+        }
+        let hadNone = unreadableFolders[rootID]?.isEmpty ?? true
+        unreadableFolders[rootID] = list.isEmpty ? nil : list
+        if hadNone, !list.isEmpty, accessProblemRootID == nil, accessProblemShown.insert(rootID).inserted { accessProblemRootID = rootID }
+    }
+
+    /// System Settings, Privacy & Security, Full Disk Access.
+    func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: Folders kept as one item (IDX-14)
+
+    /// Keeps a folder as one item: one entry, tagged like a file, its contents no longer indexed. Unmarking it within the
+    /// grace period brings its files back with their tags.
+    func markFolderAsOneItem(_ ref: FolderRef) {
+        guard let library, !ref.path.isEmpty else { return }
+        do { try library.markFolderAsOneItem(rootID: ref.rootID, relativePath: ref.path) }
+        catch { errorMessage = error.localizedDescription; return }
+        if let folder = selectedFolderPath, folder == ref.path || folder.hasPrefix(ref.path + "/") { selectRoot(ref.rootID) }
+        rescan(rootID: ref.rootID, path: ref.path)
+    }
+
+    /// Indexes a marked folder's contents again.
+    func unmarkFolderItem(_ file: IndexedFile) {
+        guard let library else { return }
+        do { try library.unmarkFolderItem(rootID: file.rootID, relativePath: file.relativePath) }
+        catch { errorMessage = error.localizedDescription; return }
+        rescan(rootID: file.rootID, path: file.relativePath)
+    }
+
+    /// Scans one path now, through the coordinator. The views reload when its result arrives.
+    private func rescan(rootID: Int64, path: String) {
+        guard let indexer, let library else { return }
+        reloadRoots()
+        Task {
+            let error = await Task.detached { () -> String? in
+                do { try indexer.scanNow(rootID: rootID, scope: .subtree(path)); return nil }
+                catch { return error.localizedDescription }
+            }.value
+            if self.library === library, let error { errorMessage = error }
+        }
     }
 
     private func indexChanged(in library: Library, contentChanged: Bool) {
@@ -363,6 +424,9 @@ final class AppModel {
         indexer = nil
         indexRefreshScheduled = false
         indexContentChanged = false
+        unreadableFolders = [:]
+        accessProblemRootID = nil
+        accessProblemShown = []
         jobQueue?.stop()
         jobQueue = nil
         try? library?.close()
@@ -415,6 +479,7 @@ final class AppModel {
         guard let library else { return }
         do {
             try library.removeRoot(id: id)
+            unreadableFolders[id] = nil
             if selectedRootID == id { selectedRootID = nil }
             reloadRoots()
             try? indexer?.refreshWatches()

@@ -84,6 +84,10 @@ final class FakeFileSystem: FileSystem, @unchecked Sendable {
     }
 
     /// Simulates a removal by the user outside Miles (tests only).
+    /// Makes a folder's listing fail as it does without Full Disk Access (or with its permissions removed).
+    func denyAccess(_ path: String) { lock.withLock { denied.insert(path) } }
+    private var denied: Set<String> = []
+
     /// Makes a folder (creating it if needed) that macOS presents as one file, as Finder does for packages.
     func addPackage(_ path: String) {
         try? createDirectory(at: path)
@@ -137,6 +141,7 @@ final class FakeFileSystem: FileSystem, @unchecked Sendable {
         try lock.withLock {
             guard let node = nodes[path] else { throw FileSystemError.notFound(path) }
             guard node.data == nil else { throw FileSystemError.notADirectory(path) }
+            if denied.contains(path) { throw FileSystemError.permissionDenied(path) }
             listed.append(path)
             let prefix = path == "/" ? "/" : path + "/"
             return nodes.keys.compactMap { key -> String? in

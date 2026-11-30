@@ -46,8 +46,12 @@ public struct ScanResult: Equatable, Sendable {
     public var moved = 0
     public var markedMissing = 0
     public var removed = 0
+    /// What the scan covered.
+    public var scope: ScanScope = .full
     /// Directories not read: iCloud placeholders, unreadable folders, other volumes. Files under them are left as they were.
     public var skippedDirectories: [String] = []
+    /// The skipped directories Miles was not allowed to read, usually for want of Full Disk Access (P-1).
+    public var unreadableDirectories: [String] = []
     /// True if so many directories were skipped that missing-file bookkeeping was not attempted.
     public var missingCheckSkipped = false
 
@@ -103,6 +107,7 @@ private final class RootScan {
     /// Index hidden folders and the home Library in this root (ADR 0022).
     var includeHidden = false
     var homeLibrary: String?
+    var folderItems = FolderItemRules()
     var start = Date()
     var mayHaveCandidates = false
     var candidateRootPaths: [Int64: String?] = [:]
@@ -113,18 +118,20 @@ private final class RootScan {
         self.scope = scope
         self.fs = fs
         self.options = options
+        result.scope = scope
     }
 
     // MARK: Run
 
     func run() throws -> ScanResult {
         guard let row = try library.database.read({ db in
-            try Row.fetchOne(db, sql: "SELECT volumeID, relativePath, exclusions, includeHidden FROM root WHERE id = ?", arguments: [rootID])
+            try Row.fetchOne(db, sql: "SELECT volumeID, relativePath, exclusions, includeHidden, folderItems FROM root WHERE id = ?", arguments: [rootID])
         }) else { throw LibraryError.invalidRoot("root \(rootID)") }
 
         let location = VolumeLocation(volumeID: row["volumeID"], relativePath: row["relativePath"])
         exclusions = Exclusions.decode(row["exclusions"])
         includeHidden = row["includeHidden"]
+        folderItems = FolderItemRules.decode(row["folderItems"])
         rootVolumeID = location.volumeID
 
         var startRelative = ""
@@ -155,12 +162,13 @@ private final class RootScan {
     private enum FolderRule { case walk, skip, oneItem }
 
     /// What the scan does with a folder below the root (ADR 0022): apps and Miles' own folders are never
-    /// indexed, hidden folders and the home Library only when the root includes them, packages are one item.
-    private func rule(forFolder name: String, _ meta: FileMetadata) -> FolderRule {
+    /// indexed, hidden folders and the home Library only when the root includes them, packages and folders the
+    /// user marked are one item.
+    private func rule(forFolder name: String, at relativePath: String, _ meta: FileMetadata) -> FolderRule {
         let id = Self.identity(meta)
         if ownFolders.contains(id) || Exclusions.isApplicationBundle(name: name) { return .skip }
         if !includeHidden && (name.hasPrefix(".") || id == homeLibrary) { return .skip }
-        if Exclusions.isPackage(name: name, metadata: meta) { return .oneItem }
+        if Exclusions.isPackage(name: name, metadata: meta) || folderItems.match(name: name, relativePath: relativePath) != nil { return .oneItem }
         return .walk
     }
 
@@ -188,7 +196,7 @@ private final class RootScan {
                 let name = String(component)
                 if exclusions.excludes(name: name, relativePath: prefix) { return result }
                 guard let meta = try? fs.metadata(at: rootPath + "/" + prefix), meta.isDirectory, !meta.isSymlink else { continue }
-                switch rule(forFolder: name, meta) {
+                switch rule(forFolder: name, at: prefix, meta) {
                 case .skip: return result
                 case .oneItem: startRelative = prefix; startIsFolderItem = true
                 case .walk: continue
@@ -198,6 +206,11 @@ private final class RootScan {
         }
 
         var skipped: [String] = []
+        var unreadable: [String] = []
+        func skip(_ relative: String, _ error: Error) {
+            skipped.append(relative)
+            if case FileSystemError.permissionDenied = error { unreadable.append(relative) }
+        }
         var filesWritten = 0
         var buffer: [PendingEntry] = []
         let startPath = startRelative.isEmpty ? rootPath : rootPath + "/" + startRelative
@@ -231,7 +244,7 @@ private final class RootScan {
         } catch FileSystemError.notFound {
             // Gone: its rows become missing below.
         } catch {
-            skipped.append(startRelative)
+            skip(startRelative, error)
         }
 
         while let (dir, relDir) = stack.popLast() {
@@ -240,7 +253,7 @@ private final class RootScan {
             let names: [String]
             do { names = try fs.contentsOfDirectory(at: dir) }
             catch FileSystemError.notFound { continue }
-            catch { skipped.append(relDir); continue }
+            catch { skip(relDir, error); continue }
 
             for name in names {
                 if Exclusions.isIgnoredFileName(name) { continue }
@@ -250,12 +263,12 @@ private final class RootScan {
                 let meta: FileMetadata
                 do { meta = try fs.metadata(at: path) }
                 catch FileSystemError.notFound { continue }
-                catch { skipped.append(rel); continue }
+                catch { skip(rel, error); continue }
                 if meta.isSymlink { continue }
                 if meta.isDirectory {
                     // Another volume is not this root's.
                     if meta.volumeID != rootVolumeID { skipped.append(rel); continue }
-                    switch rule(forFolder: name, meta) {
+                    switch rule(forFolder: name, at: rel, meta) {
                     case .skip:
                         continue
                     case .oneItem:
@@ -274,6 +287,7 @@ private final class RootScan {
         try flush()
 
         result.skippedDirectories = skipped.sorted()
+        result.unreadableDirectories = unreadable.sorted()
         try markAndRemoveMissing(startRelative: startRelative, skipped: skipped)
         return result
     }

@@ -84,3 +84,43 @@ public struct Exclusions: Equatable, Sendable {
         String(decoding: (try? JSONEncoder().encode(userPatterns)) ?? Data("[]".utf8), as: UTF8.self)
     }
 }
+
+/// Folders a root indexes as one item by the user's choice (IDX-14, ADR 0022), like a package: one row, contents
+/// not listed. A pattern with no `/` matches a folder of that name anywhere in the root; one with `/` matches that
+/// path relative to the root. Both are lowercase and may use `*` and `?` within a name. A folder marked by hand is
+/// stored as its exact path, with those characters escaped.
+public struct FolderItemRules: Equatable, Sendable {
+    public var patterns: [String]
+
+    public init(patterns: [String] = []) {
+        var seen = Set<String>()
+        self.patterns = patterns.map(Exclusions.normalizePattern).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// The first pattern matching the folder named `name` at `relativePath`, if any.
+    public func match(name: String, relativePath: String) -> String? {
+        let lowerName = name.lowercased(), lowerPath = relativePath.lowercased()
+        return patterns.first { pattern in
+            pattern.contains("/") ? fnmatch(pattern, lowerPath, FNM_PATHNAME) == 0 : fnmatch(pattern, lowerName, 0) == 0
+        }
+    }
+
+    /// The pattern that marks exactly this folder by hand.
+    static func exactPattern(_ relativePath: String) -> String {
+        var escaped = ""
+        for c in Exclusions.normalizePattern(relativePath) {
+            if "*?[\\".contains(c) { escaped.append("\\") }
+            escaped.append(c)
+        }
+        return escaped
+    }
+
+    static func decode(_ json: String?) -> FolderItemRules {
+        guard let data = json?.data(using: .utf8), let list = try? JSONDecoder().decode([String].self, from: data) else { return FolderItemRules() }
+        return FolderItemRules(patterns: list)
+    }
+
+    var json: String {
+        String(decoding: (try? JSONEncoder().encode(patterns)) ?? Data("[]".utf8), as: UTF8.self)
+    }
+}

@@ -9,6 +9,8 @@ public struct RootRecord: Equatable, Identifiable, Sendable {
     public var exclusions: [String] = []
     /// Opt-in: also index hidden folders (names starting with a dot) and the home folder's Library (ADR 0022). Off by default.
     public var includeHidden: Bool = false
+    /// Folders indexed as one item by the user's choice (IDX-14): patterns, see `FolderItemRules`.
+    public var folderItems: [String] = []
     /// Opt-in: download evicted images once to build thumbnails (ADR 0011). Off by default.
     public var fetchOnce: Bool = false
     /// Image standardization rule (ADR 0006). Nil until the user sets one; only a managed root may have one run.
@@ -68,9 +70,10 @@ extension Library {
 
     public func roots() throws -> [RootRecord] {
         try database.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, volumeID, relativePath, mode, exclusions, includeHidden, fetchOnce, standardization, holdbackDays, releaseImmediately, autoAcceptThreshold, layer4Kinds FROM root ORDER BY id").map {
+            try Row.fetchAll(db, sql: "SELECT id, volumeID, relativePath, mode, exclusions, includeHidden, folderItems, fetchOnce, standardization, holdbackDays, releaseImmediately, autoAcceptThreshold, layer4Kinds FROM root ORDER BY id").map {
                 RootRecord(id: $0["id"], location: VolumeLocation(volumeID: $0["volumeID"], relativePath: $0["relativePath"]),
                            mode: $0["mode"], exclusions: Exclusions.decode($0["exclusions"]).userPatterns, includeHidden: $0["includeHidden"],
+                           folderItems: FolderItemRules.decode($0["folderItems"]).patterns,
                            fetchOnce: $0["fetchOnce"], standardization: StandardizationRule.decode($0["standardization"]),
                            holdbackDays: $0["holdbackDays"], releaseImmediately: $0["releaseImmediately"],
                            autoAcceptThreshold: $0["autoAcceptThreshold"], layer4Kinds: Self.decodeKinds($0["layer4Kinds"]))
@@ -104,6 +107,38 @@ extension Library {
             try db.execute(sql: "UPDATE root SET exclusions = ? WHERE id = ?", arguments: [json, rootID])
             guard db.changesCount == 1 else { throw LibraryError.invalidRoot("root \(rootID)") }
         }
+    }
+
+    /// Replaces the patterns of folders a root keeps as one item (IDX-14). The next scan applies them: a newly matched
+    /// folder gets one row and its files are marked missing; a folder no longer matched has its contents indexed again.
+    public func setFolderItemPatterns(_ patterns: [String], forRoot rootID: Int64) throws {
+        try database.write { db in
+            try db.execute(sql: "UPDATE root SET folderItems = ? WHERE id = ?", arguments: [FolderItemRules(patterns: patterns).json, rootID])
+            guard db.changesCount == 1 else { throw LibraryError.invalidRoot("root \(rootID)") }
+        }
+    }
+
+    /// Marks one folder, by its path relative to the root, as one item. Scan that path afterwards to apply it.
+    public func markFolderAsOneItem(rootID: Int64, relativePath: String) throws {
+        guard let path = Self.cleanRelativePath(relativePath) else { throw LibraryError.invalidRoot(relativePath) }
+        guard let root = try roots().first(where: { $0.id == rootID }) else { throw LibraryError.invalidRoot("root \(rootID)") }
+        try setFolderItemPatterns(root.folderItems + [FolderItemRules.exactPattern(path)], forRoot: rootID)
+    }
+
+    /// Undoes `markFolderAsOneItem`. Refuses a folder that a broader pattern matches, or that was never marked.
+    /// Scan that path afterwards to index its contents again.
+    public func unmarkFolderItem(rootID: Int64, relativePath: String) throws {
+        guard let root = try roots().first(where: { $0.id == rootID }) else { throw LibraryError.invalidRoot("root \(rootID)") }
+        let exact = FolderItemRules.exactPattern(relativePath)
+        if root.folderItems.contains(exact) {
+            try setFolderItemPatterns(root.folderItems.filter { $0 != exact }, forRoot: rootID)
+            return
+        }
+        let name = (relativePath as NSString).lastPathComponent
+        if let pattern = FolderItemRules(patterns: root.folderItems).match(name: name, relativePath: relativePath) {
+            throw LibraryError.folderItemByRule(path: relativePath, pattern: pattern)
+        }
+        throw LibraryError.notMarkedAsOneItem(relativePath)
     }
 
     /// Turns indexing of hidden folders and the home Library on or off for a root (ADR 0022). The next scan

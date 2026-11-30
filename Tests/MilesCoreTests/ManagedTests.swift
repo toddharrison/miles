@@ -416,6 +416,19 @@ struct ManagedTests {
         #expect(clash.steps.count == 1 && clash.skipped.count == 1)
     }
 
+    @Test func moveRefusesDestinationsTheScanWouldNotIndexAsAFile() throws {
+        let m = try MoveEnv()
+        m.fs.addFile("/Fake/photos/Notes.rtfd/TXT.rtf", size: 1)
+        try m.fs.createDirectory(at: "/Fake/photos/Site")
+        try m.library.markFolderAsOneItem(rootID: m.e.env.rootID, relativePath: "Site")
+        for path in [".hidden/a.jpg", "Tools.app/a.jpg", "Notes.rtfd/a.jpg", "Site/a.jpg", "Site/deeper/a.jpg"] {
+            #expect(try m.move("a.jpg", to: path).skipped.first?.reason.contains("not index") == true, "\(path)")
+        }
+        #expect(try m.move("a.jpg", to: ".hidden.jpg").steps.count == 1)       // a hidden file is indexed
+        try m.library.setIncludeHidden(true, forRoot: m.e.env.rootID)
+        #expect(try m.move("a.jpg", to: ".hidden/a.jpg").steps.count == 1)
+    }
+
     @Test func aMoveIsNeverRoutedThroughASymbolicLink() throws {
         let m = try MoveEnv()
         m.fs.addSymlink("/Fake/photos/elsewhere")   // a link in the root that points somewhere outside it

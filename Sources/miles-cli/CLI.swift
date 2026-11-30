@@ -19,6 +19,8 @@ enum CLI {
       root exclude <id> <pattern>...          replace the root's exclusions (a name, or a path/relative/to/root)
       root fetch-once <id> on|off             per-root: download evicted images once to build thumbnails (off by default)
       root hidden <id> on|off                 per-root: also index hidden folders (.git, .cache) and the home Library (off by default)
+      root items <id> <pattern>...            replace the folders kept as one item: a name (node_modules), or a path (Games/*); * and ? allowed
+      root mark <id> <path> | root unmark <id> <path>   keep one folder as one item, or index its contents again. Scan to apply
       root manage <id> on|off                 opt a root in to (or out of) managed mode: move, rename, standardize. Off by default
       root standardize <id> [--max-size 5mb] [--max-edge 3000] [--min-quality 0.6] [--strip-location] | off | show
                                               the root's image rule (JPEG and HEIC only). Nothing runs until 'standardize'
@@ -254,7 +256,7 @@ enum CLI {
     // MARK: root
 
     static func rootCommand(_ args: inout [String], library: Library, fs: FileSystem, registry: LibraryRegistry) throws {
-        guard let sub = args.first else { throw Failure(message: "usage: root add|remove|exclude|hidden|manage|standardize|holdback|ai|list") }
+        guard let sub = args.first else { throw Failure(message: "usage: root add|remove|exclude|hidden|items|mark|unmark|manage|standardize|holdback|ai|list") }
         if ["manage", "standardize", "holdback"].contains(sub) { try rootManagedCommand(&args, library: library, fs: fs); return }
         if sub == "ai" { try rootAICommand(&args, library: library); return }
         args.removeFirst()
@@ -276,6 +278,17 @@ enum CLI {
             guard args.count == 2, ["on", "off"].contains(args[1]) else { throw Failure(message: "usage: root fetch-once <id> on|off") }
             try library.setFetchOnce(args[1] == "on", forRoot: id)
             print("root \(id): fetch once \(args[1])")
+        case "items":
+            let id = try rootID(args.first)
+            try library.setFolderItemPatterns(Array(args.dropFirst()), forRoot: id)
+            let saved = try library.roots().first { $0.id == id }?.folderItems ?? []
+            print("root \(id) kept as one item: \(saved.isEmpty ? "(none)" : saved.joined(separator: ", ")). Run 'scan' to apply it")
+        case "mark", "unmark":
+            let id = try rootID(args.first)
+            guard args.count == 2 else { throw Failure(message: "usage: root \(sub) <id> <path relative to the root>") }
+            if sub == "mark" { try library.markFolderAsOneItem(rootID: id, relativePath: args[1]) }
+            else { try library.unmarkFolderItem(rootID: id, relativePath: args[1]) }
+            print("root \(id): \(args[1]) \(sub == "mark" ? "is kept as one item" : "has its contents indexed"). Run 'scan' to apply it")
         case "hidden":
             let id = try rootID(args.first)
             guard args.count == 2, ["on", "off"].contains(args[1]) else { throw Failure(message: "usage: root hidden <id> on|off") }
@@ -285,7 +298,7 @@ enum CLI {
             for status in try library.rootStatuses(fileSystem: fs) {
                 let root = status.root
                 let path = status.path ?? "(drive not mounted or folder missing; files kept in the index)"
-                let excluded = (root.exclusions.isEmpty ? "" : "  excludes: \(root.exclusions.joined(separator: ", "))") + (root.fetchOnce ? "  fetch-once" : "") + (root.includeHidden ? "  hidden-folders" : "") + printRoot(root)
+                let excluded = (root.exclusions.isEmpty ? "" : "  excludes: \(root.exclusions.joined(separator: ", "))") + (root.fetchOnce ? "  fetch-once" : "") + (root.includeHidden ? "  hidden-folders" : "") + (root.folderItems.isEmpty ? "" : "  one-item: \(root.folderItems.joined(separator: ", "))") + printRoot(root)
                 print("\(root.id)\t\(root.mode)\t\(try library.fileCount(rootID: root.id)) files\t\(path)\(excluded)")
             }
         default:
@@ -309,7 +322,14 @@ enum CLI {
             }
             var line = "root \(root.id): \(r.added) added, \(r.updated) updated, \(r.unchanged) unchanged, \(r.moved) moved, "
                 + "\(r.markedMissing) newly missing, \(r.removed) removed (\(String(format: "%.1f", Date().timeIntervalSince(started)))s)"
-            if !r.skippedDirectories.isEmpty { line += "\n  skipped \(r.skippedDirectories.count) unreadable or cloud-only directories" }
+            let others = r.skippedDirectories.count - r.unreadableDirectories.count
+            if others > 0 { line += "\n  skipped \(others) cloud-only or other-volume directories" }
+            if !r.unreadableDirectories.isEmpty {
+                line += "\n  could not read \(r.unreadableDirectories.count == 1 ? "1 folder" : "\(r.unreadableDirectories.count) folders") (their files were left as they were):"
+                for dir in r.unreadableDirectories.prefix(10) { line += "\n    \(dir.isEmpty ? "(the root itself)" : dir)" }
+                if r.unreadableDirectories.count > 10 { line += "\n    and \(r.unreadableDirectories.count - 10) more" }
+                line += "\n  give the terminal (or Miles) Full Disk Access in System Settings > Privacy & Security, then scan again"
+            }
             if r.missingCheckSkipped { line += "\n  too many skipped directories: missing-file check not run" }
             print(line)
         }

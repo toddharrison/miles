@@ -20,6 +20,10 @@ public enum LibraryError: Error, Equatable, Sendable {
     /// Another library's roots could not be read, so overlap cannot be ruled out.
     case otherLibraryUnavailable(name: String)
     case unknownLibrary(UUID)
+    /// The folder is one item because a pattern matches it, not because it was marked by hand.
+    case folderItemByRule(path: String, pattern: String)
+    /// The folder was not marked as one item (it may be a package, which macOS presents as one file).
+    case notMarkedAsOneItem(String)
 }
 
 extension LibraryError: LocalizedError {
@@ -39,6 +43,8 @@ extension LibraryError: LocalizedError {
         case .overlappingRoot(let c, let e, let lib): "\(c) overlaps the existing root \(e)\(lib.map { " in library \($0)" } ?? "")."
         case .otherLibraryUnavailable(let n): "Library \(n) is not available, so Miles cannot confirm the new root does not overlap its roots."
         case .unknownLibrary: "That library is not in the registry."
+        case .folderItemByRule(let p, let pattern): "\(p) is kept as one item by the rule \"\(pattern)\". Change the rule to index its contents."
+        case .notMarkedAsOneItem(let p): "\(p) was not marked as one item. A package is one item because macOS treats it as one file."
         }
     }
 }

@@ -48,6 +48,8 @@ public enum FileSystemError: Error, Equatable, Sendable {
     case notFound(String)
     case alreadyExists(String)
     case notADirectory(String)
+    /// The folder or file cannot be read: no Full Disk Access, or its permissions forbid it.
+    case permissionDenied(String)
     case other(String)
 }
 
@@ -57,6 +59,7 @@ extension FileSystemError: LocalizedError {
         case .notFound(let p): "\(p) was not found"
         case .alreadyExists(let p): "\(p) already exists"
         case .notADirectory(let p): "\(p) is not a folder"
+        case .permissionDenied(let p): "Miles is not allowed to read \(p)"
         case .other(let message): message
         }
     }

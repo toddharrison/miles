@@ -261,6 +261,101 @@ struct ScannerTests {
         #expect(plan.skipped.first?.reason.contains("folder") == true)
     }
 
+    // MARK: Folders Miles cannot read (P-1)
+
+    @Test func unreadableFoldersAreReportedAndTheirFilesLeftAsTheyWere() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/private/secret.jpg", size: 1)
+        env.fs.addFile("/Fake/photos/a.jpg", size: 1)
+        try env.scan()
+        env.fs.denyAccess("/Fake/photos/private")
+        let result = try env.scan()
+        #expect(result.unreadableDirectories == ["private"])
+        #expect(result.skippedDirectories == ["private"])
+        #expect(result.markedMissing == 0)
+        #expect(try env.paths() == ["a.jpg", "private/secret.jpg"])
+        #expect(result.scope == .full)
+    }
+
+    @Test func placeholdersAreSkippedButNotReportedAsUnreadable() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/cloud/x.jpg", size: 1)
+        env.fs.setDataless("/Fake/photos/cloud")
+        let result = try env.scan()
+        #expect(result.skippedDirectories == ["cloud"])
+        #expect(result.unreadableDirectories.isEmpty)
+    }
+
+    @Test func aSubtreeScanRecordsItsScope() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/a/b.jpg", size: 1)
+        env.fs.denyAccess("/Fake/photos/a")
+        let result = try env.scan(.subtree("a"))
+        #expect(result.scope == .subtree("a"))
+        #expect(result.unreadableDirectories == ["a"])
+    }
+
+    // MARK: Folders marked as one item (IDX-14)
+
+    @Test func foldersMarkedByPathOrRuleAreOneItem() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Projects/Site/index.html", size: 1)
+        env.fs.addFile("/Fake/photos/Projects/Other/notes.txt", size: 1)
+        env.fs.addFile("/Fake/photos/Games/Quest/save.dat", size: 1)
+        env.fs.addFile("/Fake/photos/Games/Racer/data/track.bin", size: 1)
+        env.fs.addFile("/Fake/photos/Games/readme.txt", size: 1)
+        env.fs.addFile("/Fake/photos/code/web/node_modules/x/index.js", size: 1)
+        try env.library.setFolderItemPatterns(["Projects/Site/", "games/*", "node_modules"], forRoot: env.rootID)
+        #expect(try env.library.roots().first?.folderItems == ["projects/site", "games/*", "node_modules"])
+        try env.scan()
+        #expect(try env.paths() == ["Games/Quest", "Games/Racer", "Games/readme.txt", "Projects/Other/notes.txt",
+                                    "Projects/Site", "code/web/node_modules"])
+        #expect(try env.library.files(rootID: env.rootID).filter(\.isFolder).count == 4)
+        #expect(!env.fs.listedDirectories.contains("/Fake/photos/Games/Quest"))
+        #expect(!env.fs.listedDirectories.contains("/Fake/photos/code/web/node_modules"))
+    }
+
+    @Test func markingAndUnmarkingByHand() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Site/index.html", size: 1)
+        env.fs.addFile("/Fake/photos/Site/css/main.css", size: 1)
+        try env.scan()
+        try env.library.markFolderAsOneItem(rootID: env.rootID, relativePath: "Site")
+        try env.library.markFolderAsOneItem(rootID: env.rootID, relativePath: "site/")   // already marked: no duplicate
+        #expect(try env.library.roots().first?.folderItems == ["site"])
+        let marked = try env.scan(.subtree("Site"))
+        #expect(marked.added == 1 && marked.markedMissing == 2)
+        #expect(try env.paths() == ["Site"])
+
+        try env.library.unmarkFolderItem(rootID: env.rootID, relativePath: "Site")
+        #expect(try env.library.roots().first?.folderItems == [])
+        let unmarked = try env.scan(.subtree("Site"))
+        #expect(unmarked.markedMissing == 1)
+        #expect(try env.paths() == ["Site/css/main.css", "Site/index.html"])
+    }
+
+    @Test func unmarkingRefusesWhatWasNotMarkedByHand() throws {
+        let env = try Env(); defer { env.close() }
+        try env.library.setFolderItemPatterns(["games/*"], forRoot: env.rootID)
+        #expect(throws: LibraryError.folderItemByRule(path: "Games/Quest", pattern: "games/*")) {
+            try env.library.unmarkFolderItem(rootID: env.rootID, relativePath: "Games/Quest")
+        }
+        #expect(throws: LibraryError.notMarkedAsOneItem("Notes.rtfd")) {
+            try env.library.unmarkFolderItem(rootID: env.rootID, relativePath: "Notes.rtfd")
+        }
+        #expect(throws: LibraryError.self) { try env.library.markFolderAsOneItem(rootID: env.rootID, relativePath: "../up") }
+        #expect(throws: LibraryError.self) { try env.library.markFolderAsOneItem(rootID: 999, relativePath: "x") }
+    }
+
+    @Test func eventsInsideAMarkedFolderRescanItsRow() throws {
+        let env = try Env(); defer { env.close() }
+        env.fs.addFile("/Fake/photos/Site/index.html", size: 1)
+        try env.library.markFolderAsOneItem(rootID: env.rootID, relativePath: "Site")
+        let result = try env.scan(.subtree("Site/index.html"))
+        #expect(result.added == 1)
+        #expect(try env.paths() == ["Site"])
+    }
+
     @Test func systemJunkAndSymlinksAreSkipped() throws {
         let env = try Env(); defer { env.close() }
         env.fs.addFile("/Fake/photos/.DS_Store", size: 1)

@@ -4,7 +4,7 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 **How to use this file:** it lists only work that is not done, by spec ID, in the order of [SPEC.md section 8](SPEC.md#8-suggested-order-of-work). Work top to bottom. Tick a box only when the task is done and its tests pass, then remove it once it has landed, and set its status in SPEC.md in the same commit. When a task changes a decision, write or supersede an ADR first. Update the README, [DATA-MODEL.md](DATA-MODEL.md), SPEC.md and this file in the same commit as the code they describe.
 
-**Status:** ADRs 0001–0020 and 0022 accepted; 0021 is implemented and proposed, awaiting your acceptance (Q8). Steps 0 to 9 of the original plan, live indexing in the app (IDX-5) and the scan defaults (IDX-12, IDX-13) are done.
+**Status:** ADRs 0001–0020 and 0022 accepted; 0021 is implemented and proposed, awaiting your acceptance (Q8). Steps 0 to 9 of the original plan, and SPEC steps 1 and 2 (IDX-5, IDX-12 to IDX-15) are done.
 
 ## Modules
 
@@ -17,12 +17,6 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 ## Remaining work for v1
 
-### 1. Trustworthy on a real home folder
-- [ ] P-1, if accepted (Q11): detect folders a scan could not read, per root, say which, and point to Full Disk Access
-
-### 2. Scan defaults
-- [ ] IDX-14: mark any folder "treat as one item", by hand or by a rule (ADR 0022). Stored per root next to the exclusions; uses the `file.isFolder` row IDX-13 added
-
 ### 3. Confirmations and duplicates (SPEC 5.2, 5.3)
 - [ ] ADR for UI-2 (apply small undoable actions at once, with Undo), amending 0004, 0018 and 0020
 - [ ] UI-1 to UI-5: caution by what can be lost, the bottom bar with Undo, the preview sheet closing itself, undo never asking, the preview leading with the decision
@@ -30,7 +24,7 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 ### 4. Main window and Settings (SPEC 5.4); the CLI-only items reach the app (APP-2)
 - [ ] UI-13 to UI-15: work in the main window instead of sheets, a short toolbar, a menu bar
-- [ ] UI-16 and APP-3: a Settings window with one settings sheet per root (fetch-once, layer 4 and its kinds AUT-5, auto-accept, exclusions IDX-6, hidden folders, holdback days, managed mode)
+- [ ] UI-16 and APP-3: a Settings window with one settings sheet per root (fetch-once, layer 4 and its kinds AUT-5, auto-accept, exclusions IDX-6, hidden folders, one-item patterns IDX-14, holdback days, managed mode)
 - [ ] AUT-2 and TAG-7: per-root folder rules, aliases and implications in Settings
 - [ ] BAK-4 and BAK-5: last snapshot, back up now, restore from a list (restore needs the library closed)
 - [ ] AUT-9: AI availability shown in the app, with the reason when unavailable
@@ -54,10 +48,10 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 - [ ] ICL-4: iCloud placeholders on a real iCloud Drive folder (how evicted files report size and status; tests use the fake filesystem)
 - [ ] PRT-3: an app copy opened from a drive on your second Mac (signing and Gatekeeper for your own Macs; public notarization is not required)
 - [ ] QA-2 and QA-3: audit every file-changing path for preview, journal, undo and crash-recovery tests, and migrations schema by schema
-- [ ] QA-6: re-run the million-file scale test after any schema or query change (last run 2026-11-30 at schema 8: first scan 51.6 s, unchanged rescan 8.8 s, subtree 0.1 s; the synthetic filesystem does not measure the per-folder package lookup the real one now makes)
+- [ ] QA-6: re-run the million-file scale test after any schema or query change (last run 2026-11-30 at schema 9: first scan 52.7 s, unchanged rescan 8.9 s, subtree 0.1 s; the synthetic filesystem does not measure the per-folder package lookup the real one now makes)
 
 ### Decisions waiting on you
-- Q6 (OPS-11, per-folder managed mode), Q7 (whether undoing a resolution removes merged tags, DUP-8), Q8 (accept ADR 0021), Q9 (faces), Q10 (speed targets), Q11 (P-1, P-2, P-5), Q12 (the rest of the interface). See [SPEC.md section 7](SPEC.md#7-questions-for-you).
+- Q6 (OPS-11, per-folder managed mode), Q7 (whether undoing a resolution removes merged tags, DUP-8), Q8 (accept ADR 0021), Q9 (faces), Q10 (speed targets), Q11 (P-2, P-5), Q12 (the rest of the interface). See [SPEC.md section 7](SPEC.md#7-questions-for-you).
 
 ## After v1
 

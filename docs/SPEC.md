@@ -42,9 +42,8 @@ v1 is done when everything marked `v1` in section 4 is *Done*, and the checks in
 
 In short, v1 still needs:
 
-- **The app covering setup and safety**, which are CLI-only today: backup and restore, folder rules, aliases and implications, exclusions, registering an existing library.
+- **The app covering setup and safety**, which are CLI-only today: backup and restore, folder rules, aliases and implications, exclusions, one-item patterns (IDX-14; marking by hand is in the app), registering an existing library.
 - **Core gaps**: creation dates (`IDX-9`), thumbnails for video and documents (`VIEW-3`), tags suggested from what documents say (`AUT-13`, agreed), and skipping other libraries' folders (`IDX-8`).
-- **Folders marked as one item** (`IDX-14`, agreed). Hidden folders, apps and packages (IDX-12, IDX-13) are done.
 - **The interface rework** in section 5, at least confirmations and duplicates.
 - **Verification on real data** (4.14).
 
@@ -78,7 +77,8 @@ In short, v1 still needs:
 | IDX-10 | A million files index and search acceptably. | Done (scale test; no stated targets, see Q10) | v1 |
 | IDX-12 | Hidden folders (names starting with a dot) and a home `Library` folder are skipped by default, with a per-root switch to include them. | Done (2026-11-30, ADR 0022). Switch: `root hidden`, and the root's context menu in the app | v1 |
 | IDX-13 | Application bundles (`.app`) are never indexed. Other packages (`.rtfd`, `.xcodeproj`, documents that are really folders) are indexed as one item and not walked into. | Done (2026-11-30, ADR 0022). A package's size is recorded as 0 | v1 |
-| IDX-14 | Any folder can be marked "treat as one item", by hand or by a rule. It is one entry, tagged like a file; its contents are not indexed, hashed, thumbnailed or offered as duplicates. Unmarking indexes the contents again. Miles can open and reveal it; moving or trashing one is a later decision. | Not built. Decided in ADR 0022; uses the same `isFolder` row as IDX-13 | v1, after IDX-12 and 13 |
+| IDX-14 | Any folder can be marked "treat as one item", by hand or by a rule. It is one entry, tagged like a file; its contents are not indexed, hashed, thumbnailed or offered as duplicates. Unmarking indexes the contents again. Miles can open and reveal it; moving or trashing one is a later decision. | Done (2026-11-30, ADR 0022). By hand: the folder tree's context menu, `root mark/unmark`. Rules: `root items` (a name or a path, `*` and `?`); their editor in the app waits for Settings (UI-16) | v1 |
+| IDX-15 | Say when Miles cannot read a folder (P-1): which folders a scan was not allowed to read, per root, with a pointer to Full Disk Access. | Done (2026-11-30): a warning on the root in the sidebar, shown once per root per session, with a button to the System Settings pane; `scan` lists them | v1 |
 | IDX-11 | The sidebar shows each root's folders as a tree with checkboxes that hide folders from the grid and from search. View only, remembered per library. | Done | v1 |
 
 ### 4.3 iCloud files (ADR 0001, 0011)
@@ -287,7 +287,7 @@ You said the GUI is awkward, and named repeated confirmations and working throug
 
 These are not in any ADR or in PLAN.md. I think the stated goals imply them. None is a decision yet. (P-4, reading documents to suggest tags, was agreed on 2026-11-25 and is now AUT-13.)
 
-**P-1. Say so when Miles cannot read a folder.** The app is unsandboxed and relies on Full Disk Access, but never checks for it. Without it a scan quietly indexes less: the scanner notes the folders it could not read and leaves their files as they were, and the app discards that result, so you would not know. *Proposed:* detect missing access per root, say which folders were unreadable, and point to the System Settings pane. Small, and I would put it in v1.
+**P-1. Say so when Miles cannot read a folder.** *Accepted 2026-11-30; now IDX-15, done.* The app is unsandboxed and relies on Full Disk Access, but never checks for it. Without it a scan quietly indexes less: the scanner notes the folders it could not read and leaves their files as they were, and the app discards that result, so you would not know. *Proposed:* detect missing access per root, say which folders were unreadable, and point to the System Settings pane. Small, and I would put it in v1.
 
 **P-2. Rename, merge and delete tags.** A tag can be added to and removed from files, but a tag itself cannot be renamed, folded into another or deleted. An alias does not cover it: a name that is already a real tag cannot become an alias. In a tool where tags are the product, a typo or a change of mind about a name has no fix other than retagging every file. *Proposed:* rename, merge (moves every file's tag, then leaves an alias behind) and delete (previewed, with a count), in the library, CLI and app. Likely an ADR amending 0008.
 
@@ -300,6 +300,7 @@ These are not in any ADR or in PLAN.md. I think the stated goals imply them. Non
 Answered on 2026-11-30:
 
 - **Q1, the v1 cut:** accepted as written.
+- **Q11, P-1:** in v1 (now IDX-15). P-2 and P-5 are still open.
 - **ADR 0022** (scan defaults and folders as one item, IDX-12 to 14): accepted.
 
 Answered on 2026-11-25:
@@ -318,7 +319,7 @@ Still open (numbers are kept from earlier drafts, so some are missing):
 - **Q8, ADR 0021.** It is implemented and still marked proposed. Accept it as written?
 - **Q9, faces.** Have you run `miles-cli faces eval` on real photos? ADR 0019 makes the rest wait on your judgment of the clusters.
 - **Q10, speed targets.** The scale test proves a million files work but states no numbers. Do you want targets written down (for example: a tag query under 100 ms, the grid opening under 1 s)?
-- **Q11, P-1, P-2 and P-5.** In, out, or later for each?
+- **Q11, P-2 and P-5.** In, out, or later for each? (P-1 is in.)
 - **Q12, the rest of the interface.** Which other screens feel wrong? You said you will review and say.
 
 Two ADRs are still needed before the agreed items are built: confirmation by risk (UI-2) and tags from document content (AUT-13). Scan defaults and folders as one item are ADR 0022, accepted 2026-11-30.
@@ -327,8 +328,8 @@ Two ADRs are still needed before the agreed items are built: confirmation by ris
 
 Each step is shippable on its own. The order puts correctness of what already exists ahead of new surface.
 
-1. ~~**Wire up live indexing** (IDX-5)~~, done 2026-11-30. **Access detection** (P-1) if you accept it (Q11).
-2. ~~**Scan defaults** (IDX-12, IDX-13)~~, done 2026-11-30 (ADR 0022). Marked folders (IDX-14) next.
+1. ~~**Wire up live indexing** (IDX-5) and **access detection** (IDX-15, was P-1)~~, done 2026-11-30.
+2. ~~**Scan defaults** (IDX-12, IDX-13) and marked folders (IDX-14)~~, done 2026-11-30 (ADR 0022).
 3. **Confirmations and duplicates** (UI-1 to UI-12), with the ADR for UI-2 first. This is the part of the interface you named.
 4. **Main-window layout and Settings** (UI-13 to UI-18), which carries the CLI-only items into the app: per-root settings, rules and aliases, backup and restore, AI availability, registering an existing library (LIB-7).
 5. **Core gaps**: `created:` (IDX-9), video and document thumbnails (VIEW-3), tags from document content (AUT-13, ADR first), other libraries' folders (IDX-8).
