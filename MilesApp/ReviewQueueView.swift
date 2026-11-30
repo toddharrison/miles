@@ -74,7 +74,7 @@ struct ReviewQueueView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 820, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onKeyPress(.space) { previewSelected(); return .handled }
         .onAppear {
             model.reloadSuggestions()

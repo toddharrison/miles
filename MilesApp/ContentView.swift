@@ -3,18 +3,9 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var model: AppModel
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     /// The window's undo manager: Miles registers each change to files with it, so ⌘Z takes the last one back (ADR 0023).
     @Environment(\.undoManager) private var undoManager
-    @State private var showingAsk = false
-    @State private var showingInspector = true
-    @State private var showingTags = false
-    @State private var showingDuplicates = false
-    @State private var showingOperations = false
-    @State private var showingErrors = false
-    @State private var managedRootID: Int64?
-    @State private var showingMoveRename = false
-    @State private var showingSaveSearch = false
     @State private var savedName = ""
 
     var body: some View {
@@ -28,33 +19,25 @@ struct ContentView: View {
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { _, manager in model.undoManager = manager }
         .animation(.default, value: model.notice)
-        .sheet(isPresented: $showingAsk) { AskView(model: model) }
-        .sheet(isPresented: $showingDuplicates) {
-            if let library = model.library { DuplicatesView(model: model, library: library) { showingDuplicates = false } }
-        }
-        .sheet(isPresented: $showingErrors) {
-            if let library = model.library { ErrorsView(model: model, library: library) { showingErrors = false } }
-        }
-        .sheet(isPresented: $showingOperations) {
-            if let library = model.library { OperationsView(model: model, library: library) { showingOperations = false } }
-        }
-        .sheet(item: Binding(get: { managedRootID.map(RootSheetID.init) }, set: { managedRootID = $0?.id })) { item in
-            ManagedRootSheet(model: model, rootID: item.id) { managedRootID = nil }
-        }
+        .sheet(isPresented: $model.showingAsk) { AskView(model: model) }
+        .sheet(isPresented: $model.showingTags) { TagBrowserView(model: model, isPresented: $model.showingTags).frame(minWidth: 360, minHeight: 420) }
         .sheet(item: $model.pendingPreview) { preview in
             ChangePreviewSheet(preview: preview) { result in
                 model.pendingPreview = nil
                 model.finished(result)
             }
         }
-        .sheet(isPresented: $showingMoveRename) {
-            MoveRenameSheet(model: model, files: model.selectedFiles) { showingMoveRename = false }
+        .sheet(isPresented: $model.showingMoveRename) {
+            MoveRenameSheet(model: model, files: model.selectedFiles) { model.showingMoveRename = false }
         }
-        .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-            Button("OK") { model.errorMessage = nil }
+        .alert("Save Search", isPresented: $model.showingSaveSearch) {
+            TextField("Name", text: $savedName)
+            Button("Save") { model.saveCurrentSearch(named: savedName) }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(model.errorMessage ?? "")
+            Text("Saves \"\(model.query)\". It runs again with whatever matches then, including later tag changes.")
         }
+        .onChange(of: model.showingSaveSearch) { _, showing in if showing { savedName = "" } }
         .confirmationDialog("Delete \(model.pendingLibraryDeletion?.name ?? "library")?",
                             isPresented: Binding(get: { model.pendingLibraryDeletion != nil }, set: { if !$0 { model.pendingLibraryDeletion = nil } }),
                             titleVisibility: .visible, presenting: model.pendingLibraryDeletion) { record in
@@ -93,6 +76,18 @@ struct ContentView: View {
             Section("Library") {
                 libraryMenu
             }
+            if model.library != nil {
+                Section("Work") {
+                    workRow(.review, "Review", "checklist", count: model.suggestionCount > 0 ? model.suggestionCount.formatted() : nil,
+                            help: "Accept or reject tags the on-device AI suggested")
+                    workRow(.duplicates, "Duplicates", "square.on.square", count: duplicatesBadge,
+                            help: "Exact copies and similar images, and what happens to them")
+                    workRow(.problems, "Problems", "exclamationmark.triangle", count: model.failedJobCount > 0 ? model.failedJobCount.formatted() : nil,
+                            help: "Background work that failed, and why")
+                    workRow(.history, "History", "clock.arrow.circlepath", count: nil,
+                            help: "Changes Miles made to your files, with Undo, and originals waiting in the holdback")
+                }
+            }
             Section("Folders") {
                 Label("All files", systemImage: "photo.on.rectangle")
                     .tag(SidebarItem.all)
@@ -118,6 +113,23 @@ struct ContentView: View {
                     .help("Index a folder in place. Miles never moves or changes its files")
             }
         }
+    }
+
+    private func workRow(_ workspace: AppModel.Workspace, _ title: String, _ symbol: String, count: String?, help: String) -> some View {
+        HStack {
+            Label(title, systemImage: symbol)
+            Spacer()
+            if let count { Text(count).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+        }
+        .help(help)
+        .tag(SidebarItem.work(workspace))
+    }
+
+    /// Space to reclaim, or the decisions waiting to be applied.
+    private var duplicatesBadge: String? {
+        if let pending = model.duplicates?.pendingCount, pending > 0 { return "\(pending.formatted()) decided" }
+        let bytes = model.duplicateSummary.exactBytes
+        return bytes > 0 ? ChangePreview.megabytes(bytes) : model.duplicateSummary.nearGroups > 0 ? model.duplicateSummary.nearGroups.formatted() : nil
     }
 
     private var accessProblemMessage: String {
@@ -158,20 +170,9 @@ struct ContentView: View {
         }
     }
 
+    /// Per-folder settings live in the Settings window (UI-16); the menu opens it on this folder.
     @ViewBuilder private func rootMenu(_ root: RootRecord) -> some View {
-        Toggle("Fetch iCloud files once for thumbnails", isOn: Binding(
-            get: { root.fetchOnce }, set: { model.setFetchOnce($0, root: root.id) }))
-        Toggle("Include hidden folders and the home Library", isOn: Binding(
-            get: { root.includeHidden }, set: { model.setIncludeHidden($0, root: root.id) }))
-        Toggle("Use the on-device language model on images and text (off by default)", isOn: Binding(
-            get: { !root.layer4Kinds.isEmpty }, set: { model.setLayer4($0, root: root.id) }))
-        Menu("Accept AI suggestions automatically") {
-            Button("Never (review every suggestion)") { model.setAutoAccept(nil, root: root.id) }
-            ForEach([0.95, 0.9, 0.8], id: \.self) { value in
-                Button("At or above \(Int(value * 100))%") { model.setAutoAccept(value, root: root.id) }
-            }
-        }
-        Button(root.isManaged ? "Managed Folder Settings…" : "Managed Mode…") { managedRootID = root.id }
+        Button("Folder Settings…") { model.settingsRootID = root.id; openSettings() }
         if model.unreadableFolders[root.id] != nil {
             Button("Folders Miles Cannot Read…") { model.accessProblemRootID = root.id }
         }
@@ -179,12 +180,11 @@ struct ContentView: View {
         Button("Stop Indexing This Folder", role: .destructive) { model.removeRoot(root.id) }
     }
 
-    private struct RootSheetID: Identifiable { let id: Int64 }
-
-    enum SidebarItem: Hashable { case all, root(Int64), folder(FolderRef), saved(Int64) }
+    enum SidebarItem: Hashable { case all, root(Int64), folder(FolderRef), saved(Int64), work(AppModel.Workspace) }
 
     private var sidebarSelection: Binding<SidebarItem?> {
         Binding {
+            if let workspace = model.workspace { return .work(workspace) }
             if let saved = model.activeSaved { return .saved(saved.id) }
             if let id = model.selectedRootID, let path = model.selectedFolderPath { return .folder(FolderRef(rootID: id, path: path)) }
             return model.selectedRootID.map { .root($0) } ?? .all
@@ -193,6 +193,7 @@ struct ContentView: View {
             case .saved(let id): if let saved = model.savedSearches.first(where: { $0.id == id }) { model.run(saved) }
             case .root(let id): model.selectRoot(id)
             case .folder(let ref): model.selectFolder(ref)
+            case .work(let workspace): model.showWorkspace(workspace)
             case .all, nil: model.selectRoot(nil)
             }
         }
@@ -250,20 +251,31 @@ struct ContentView: View {
             }
         } else {
             VStack(spacing: 0) {
-                if let error = model.queryError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red).font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.red.opacity(0.08))
-                        .textSelection(.enabled)
-                    Divider()
+                if let workspace = model.workspace, let library = model.library {
+                    // Work lives in the main window, not in sheets (UI-13).
+                    switch workspace {
+                    case .review: ReviewQueueView(model: model)
+                    case .duplicates: if let dups = model.duplicates { DuplicatesView(model: model, dups: dups) }
+                    case .problems: ErrorsView(model: model, library: library)
+                    case .history: OperationsView(model: model, library: library)
+                    }
+                } else {
+                    if let error = model.queryError {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red).font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.red.opacity(0.08))
+                            .textSelection(.enabled)
+                        Divider()
+                    }
+                    ThumbnailGrid(files: model.files, generation: model.thumbnailGeneration, cellSize: model.thumbnailSize,
+                                  duplicateIDs: model.filesWithDuplicates, suggestionIDs: model.filesWithSuggestions, menu: gridMenu,
+                                  thumbnailPath: { model.thumbnailPath(for: $0) }, ensureThumbnail: { await model.ensureThumbnail($0) },
+                                  selection: model.selectedFileIDs, onSelect: { model.selectedFileIDs = $0 },
+                                  onOpen: { model.open($0) }, onOpenSelection: { model.openSelection() },
+                                  onReveal: { model.revealSelection() }, onTrash: { model.trashSelection() }, onQuickLook: { model.quickLookSelection() })
                 }
-                ThumbnailGrid(files: model.files, generation: model.thumbnailGeneration,
-                              thumbnailPath: { model.thumbnailPath(for: $0) }, ensureThumbnail: { await model.ensureThumbnail($0) },
-                              selection: model.selectedFileIDs, onSelect: { model.selectedFileIDs = $0 },
-                              onOpen: { model.open($0) }, onOpenSelection: { model.openSelection() },
-                              onReveal: { model.revealSelection() }, onTrash: { model.trashSelection() }, onQuickLook: { model.quickLookSelection() })
                 if let notice = model.notice { noticeBar(notice) }
                 Divider()
                 statusBar
@@ -277,79 +289,81 @@ struct ContentView: View {
                     Label(past, systemImage: "clock").searchCompletion(past)
                 }
             }
-            .onSubmit(of: .search) { model.refresh() }
-            .inspector(isPresented: $showingInspector) { InspectorView(model: model) }
-            .alert("Save Search", isPresented: $showingSaveSearch) {
-                TextField("Name", text: $savedName)
-                Button("Save") { model.saveCurrentSearch(named: savedName) }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Saves \"\(model.query)\". It runs again with whatever matches then, including later tag changes.")
-            }
+            .onSubmit(of: .search) { model.workspace = nil; model.refresh() }
+            .inspector(isPresented: $model.showingInspector) { InspectorView(model: model) }
+            // A short toolbar: the search field with Ask beside it, sort, size, the inspector (UI-14). Actions on the
+            // selection are in the grid's context menu and the menu bar.
             .toolbar {
-                ToolbarItemGroup {
-                    Button("Open", systemImage: "arrow.up.forward.app") { model.openSelection() }
-                        .keyboardShortcut("o").disabled(model.selectedFileIDs.isEmpty)
-                        .help("Open the selected files (⌘O). An iCloud file is downloaded first")
-                    Button("Reveal in Finder", systemImage: "folder") { model.revealSelection() }
-                        .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Show the selected files in Finder (⇧⌘R)")
-                    Button("Move to Trash", systemImage: "trash") { model.trashSelection() }
-                        .keyboardShortcut(.delete, modifiers: .command).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Move the selected files to the Trash (⌘Delete). Up to 20 go at once, with Undo (⌘Z); more, or any Miles must skip, show a preview first")
-                    Button("Rotate Left", systemImage: "rotate.left") { model.rotateSelection(quarterTurnsClockwise: -1) }
-                        .keyboardShortcut("l", modifiers: [.command, .option]).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Rotate the selected images left on disk (⌥⌘L). Up to 20 turn at once, with Undo (⌘Z); more show a preview first")
-                    Button("Rotate Right", systemImage: "rotate.right") { model.rotateSelection(quarterTurnsClockwise: 1) }
-                        .keyboardShortcut("r", modifiers: [.command, .option]).disabled(model.selectedFileIDs.isEmpty)
-                        .help("Rotate the selected images right on disk (⌥⌘R). Up to 20 turn at once, with Undo (⌘Z); more show a preview first")
-                    Button("Analyze Again", systemImage: "wand.and.sparkles") { model.reanalyzeSelection() }
-                        .disabled(model.selectedFileIDs.isEmpty)
-                        .help("Run tags and AI on the selected files again. New suggestions replace pending ones; your tags and choices stay")
-                    Button("Quick Look", systemImage: "eye") { model.quickLookSelection() }
-                        .keyboardShortcut("y").disabled(model.selectedFileIDs.isEmpty)
-                        .help("Preview the selected files (Space or ⌘Y). Files not downloaded from iCloud are skipped")
-                }
-                ToolbarItemGroup {
-                    Button("Rename or Move", systemImage: "folder.badge.gearshape") { showingMoveRename = true }
-                        .disabled(!model.selectionIsManaged)
-                        .help("Rename or move the selected files. Only in managed folders; you see a preview first")
-                    Button("Duplicates", systemImage: "square.on.square") { showingDuplicates = true }
-                        .help("Find exact and similar copies, and choose what happens to them")
-                    Button("Operations", systemImage: "clock.arrow.circlepath") { showingOperations = true }
-                        .help("Changes Miles made to your files, with undo, and originals waiting in the holdback")
-                }
                 ToolbarItem {
-                    Button("Save Search", systemImage: "bookmark") { savedName = ""; showingSaveSearch = true }
-                        .disabled(model.query.trimmingCharacters(in: .whitespaces).isEmpty || model.queryError != nil)
-                        .help("Save the current search under a name, in the sidebar")
-                }
-                ToolbarItem {
-                    Button("Browse Tags", systemImage: "tag") { showingTags = true }
-                        .help("List every tag with its file count; click one to search for it")
-                        .popover(isPresented: $showingTags) { TagBrowserView(model: model, isPresented: $showingTags) }
-                }
-                ToolbarItem {
-                    Button("Inspector", systemImage: "sidebar.trailing") { showingInspector.toggle() }
-                        .help("Show or hide the tag inspector")
-                }
-                ToolbarItem {
-                    Button("Ask in Plain Language", systemImage: "sparkles") { showingAsk = true }
+                    Button("Ask in Plain Language", systemImage: "sparkles") { model.showingAsk = true }
                         .help("Describe what you want in words; the on-device model writes the search for you to check")
                 }
+                ToolbarItem { sortMenu }
                 ToolbarItem {
-                    Button("Review \(model.suggestionCount) Suggestions", systemImage: "checklist") { openWindow(id: "review") }
-                        .badge(model.suggestionCount)
-                        .disabled(model.suggestionCount == 0)
-                        .help("Accept or reject tags the on-device AI suggested")
+                    HStack(spacing: 4) {
+                        Image(systemName: "photo").imageScale(.small).foregroundStyle(.secondary)
+                        Slider(value: $model.thumbnailSize, in: AppModel.thumbnailSizes).frame(width: 100)
+                        Image(systemName: "photo").imageScale(.large).foregroundStyle(.secondary)
+                    }
+                    .help("Thumbnail size (⌘+ and ⌘−)")
                 }
                 ToolbarItem {
-                    Button("Scan Folders", systemImage: "arrow.clockwise") { model.scan() }
-                        .disabled(model.status != nil)
-                        .help("Look for new, changed and missing files in every folder, then build thumbnails")
+                    Button("Inspector", systemImage: "sidebar.trailing") { model.showingInspector.toggle() }
+                        .help("Show or hide the inspector (⌥⌘I)")
                 }
             }
         }
+    }
+
+    /// Sorting writes a `sort:` term into the search box, so what you see is what the query says (UI-17).
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: Binding(get: { model.currentSort?.key }, set: { key in
+                model.setSort(key.map { QuerySort(key: $0, descending: $0 == .random ? false : (model.currentSort?.descending ?? ($0 == .date || $0 == .size))) })
+            })) {
+                Text("Folder Order").tag(QuerySort.Key?.none)
+                ForEach(ContentView.sortKeys, id: \.self) { key in Text(ContentView.sortName(key)).tag(QuerySort.Key?.some(key)) }
+            }
+            .pickerStyle(.inline)
+            Toggle("Descending", isOn: Binding(get: { model.currentSort?.descending ?? false }, set: { descending in
+                if let sort = model.currentSort, sort.key != .random { model.setSort(QuerySort(key: sort.key, descending: descending)) }
+            }))
+            .disabled(model.currentSort == nil || model.currentSort?.key == .random)
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+        .help("Sort the files. This adds a sort: term to the search")
+    }
+
+    /// `created` waits for creation dates to be indexed (IDX-9).
+    static let sortKeys: [QuerySort.Key] = [.name, .date, .size, .kind, .path, .random]
+
+    static func sortName(_ key: QuerySort.Key) -> String {
+        switch key {
+        case .name: "Name"
+        case .date: "Date Modified"
+        case .size: "Size"
+        case .kind: "Kind"
+        case .path: "Folder and Name"
+        case .random: "Random"
+        case .created: "Date Created"
+        }
+    }
+
+    /// The grid's context menu: every action on the selection (UI-14).
+    private var gridMenu: [ThumbnailGrid.MenuEntry] {
+        var entries: [ThumbnailGrid.MenuEntry] = [
+            .init(title: "Open", action: { model.openSelection() }),
+            .init(title: "Reveal in Finder", action: { model.revealSelection() }),
+            .init(title: "Quick Look", action: { model.quickLookSelection() }),
+            .separator,
+            .init(title: "Rotate Left", action: { model.rotateSelection(quarterTurnsClockwise: -1) }),
+            .init(title: "Rotate Right", action: { model.rotateSelection(quarterTurnsClockwise: 1) }),
+            .init(title: "Analyze Again", action: { model.reanalyzeSelection() }),
+        ]
+        if model.selectionIsManaged { entries.append(.init(title: "Rename or Move…", action: { model.showingMoveRename = true })) }
+        entries += [.separator, .init(title: "Move to Trash", action: { model.trashSelection() })]
+        return entries
     }
 
     /// The result of the last change to files, with its Undo (ADR 0023). Errors say what failed (UI-18).
@@ -401,7 +415,7 @@ struct ContentView: View {
     @ViewBuilder private var queueStatus: some View {
         let total = model.waitingJobs.values.reduce(0, +)
         if model.failedJobCount > 0 {
-            Button("\(model.failedJobCount.formatted()) failed", systemImage: "exclamationmark.triangle") { showingErrors = true }
+            Button("\(model.failedJobCount.formatted()) failed", systemImage: "exclamationmark.triangle") { model.showWorkspace(.problems) }
                 .buttonStyle(.link).font(.callout).foregroundStyle(.orange)
                 .help("Background work that failed, and why")
         }

@@ -42,9 +42,7 @@ v1 is done when everything marked `v1` in section 4 is *Done*, and the checks in
 
 In short, v1 still needs:
 
-- **The app covering setup and safety**, which are CLI-only today: backup and restore, folder rules, aliases and implications, exclusions, one-item patterns (IDX-14; marking by hand is in the app), registering an existing library.
 - **Core gaps**: creation dates (`IDX-9`), thumbnails for video and documents (`VIEW-3`), tags suggested from what documents say (`AUT-13`, agreed), and skipping other libraries' folders (`IDX-8`).
-- **The interface rework** in section 5, at least confirmations and duplicates.
 - **Verification on real data** (4.14).
 
 ## 4. Capabilities
@@ -59,7 +57,7 @@ In short, v1 still needs:
 | LIB-4 | The database records its schema version. An older app refuses a newer database; a newer app backs up, then migrates. | Done | v1 |
 | LIB-5 | A library whose location is missing is reported, never recreated, and reopens when its drive mounts. | Done | v1 |
 | LIB-6 | Create, switch and delete libraries in the app. Delete means "remove from the list" or "move the folder to the Trash". | Done | v1 |
-| LIB-7 | Register an existing library folder on this Mac, so a portable library opens in the app on a second Mac. | CLI only (`--library`) | v1 |
+| LIB-7 | Register an existing library folder on this Mac, so a portable library opens in the app on a second Mac. | Done (File > Add Existing Library…, and Settings > Library) | v1 |
 
 ### 4.2 Roots and indexing (ADR 0001, 0012, 0017, 0021)
 
@@ -70,7 +68,7 @@ In short, v1 still needs:
 | IDX-3 | A file keeps its identity, and so its tags, when moved or renamed outside Miles: matched by file ID, then by content hash. | Done | v1 |
 | IDX-4 | A missing file is marked and removed only after a 30-day grace period. A root whose drive is away is reported unavailable and nothing in it is marked. | Done | v1 |
 | IDX-5 | The index follows the disk while the app is open: file events plus periodic reconciliation. | Done (2026-11-30): the app runs `IndexCoordinator` while a library is open (a full pass at open and every six hours, file events in between), and the Scan button goes through the same queue. Not yet checked on a real home folder (QA-4) | v1 |
-| IDX-6 | Per-root exclusions, by name or by path. App-owned library packages (Photos, Music, TV, iMovie, Final Cut, Lightroom) are always excluded. | CLI only | v1 |
+| IDX-6 | Per-root exclusions, by name or by path. App-owned library packages (Photos, Music, TV, iMovie, Final Cut, Lightroom) are always excluded. | Done (Settings > Folders) | v1 |
 | IDX-7 | Never indexed: symbolic links, system junk files, other volumes mounted inside a root, Miles' own library folder and holdback. | Done | v1 |
 | IDX-8 | Other registered libraries' folders inside a root are skipped too. | Not built | v1 |
 | IDX-9 | Creation date indexed, for `created:` and `sort:created` (ADR 0009 already promises the filter). | Not built | v1 |
@@ -100,7 +98,7 @@ In short, v1 still needs:
 | TAG-4 | User tags always win. A rejected suggestion is never suggested again for that file. | Done | v1 |
 | TAG-5 | Add and remove tags by hand on one or many selected files, in the inspector. | Done | v1 |
 | TAG-6 | A tag browser lists tags and searches for one on click. | Done | v1 |
-| TAG-7 | Aliases and implications: add, remove, list. | CLI only | v1 |
+| TAG-7 | Aliases and implications: add, remove, list. | Done (Settings > Tags; `tag aliases`, `tag implications`) | v1 |
 | TAG-8 | Rename a tag, merge one tag into another, delete a tag everywhere. | Not decided. See P-2 | ? |
 
 ### 4.5 Automatic tagging (ADR 0010, 0014, 0015, 0019)
@@ -108,14 +106,14 @@ In short, v1 still needs:
 | ID | Requirement | Status | Release |
 |---|---|---|---|
 | AUT-1 | Layer 1, file metadata: `kind:`, `year:`, `resolution:`, `length:`, applied automatically. | Done | v1 |
-| AUT-2 | Layer 2, folder rules per root, with wildcards captured into the tag (`Games/*` gives `game:{1}`), applied automatically. | CLI only | v1 |
+| AUT-2 | Layer 2, folder rules per root, with wildcards captured into the tag (`Games/*` gives `game:{1}`), applied automatically. | Done (Settings > Tags) | v1 |
 | AUT-3 | Layer 2 rules that match file metadata (extension, name, size, date), not only folders. | Not built | later |
 | AUT-4 | Layer 3, Vision and NaturalLanguage, on images and plain-text files in every root: `subject:`, `content:text`, `language:`, `person:`, `place:`, `org:`, as suggestions. | Done | v1 |
-| AUT-5 | Layer 4, Apple's on-device language model, off by default, switched on per root and per file kind. Never the cloud model. | Partial: the app's switch is all kinds or none; per kind is CLI only | v1 |
+| AUT-5 | Layer 4, Apple's on-device language model, off by default, switched on per root and per file kind. Never the cloud model. | Done: per kind in Settings > Folders (images and text, the kinds the model reads) | v1 |
 | AUT-6 | Review queue: accept, reject, accept or reject all for a file, accept everything above a confidence. | Done | v1 |
 | AUT-7 | Optional per-root threshold above which suggestions are accepted without review. | Done | v1 |
 | AUT-8 | A layer runs again when the file, the rules or the model changes, and on "Analyze Again". User tags and rejections are untouched. | Done | v1 |
-| AUT-9 | The app shows whether on-device AI is available and, when not, why. | CLI only (`ai status`) | v1 |
+| AUT-9 | The app shows whether on-device AI is available and, when not, why. | Done (Settings > Library) | v1 |
 | AUT-10 | MLX and Ollama providers. | Deferred | later |
 | AUT-11 | Face recognition (ADR 0019): opt-in per root, clusters you name, matches through review, no auto-accept. | Deferred. Only `faces eval` exists; the rest waits on your judgment of its output (Q9) | later |
 | AUT-12 | Text taken from documents and images kept for search (SRC-8). If built: a separate, rebuildable index file in the library folder, excluded from backups like thumbnails, so the daily snapshots do not each carry a copy. Rough size: a third to a half of the text itself, so on the order of 1 GB per 100,000 documents of 20 KB of text. Reading the documents again later costs one background pass, so nothing is lost by not storing now. | Deferred | later |
@@ -195,8 +193,8 @@ In short, v1 still needs:
 | BAK-1 | Automatic, verified snapshots of Miles' own data: daily, before migrations, before bulk operations, before a restore. | Done | v1 |
 | BAK-2 | Rotation: 7 dailies, 4 weeklies, 5 of each safety kind; manual snapshots are kept. | Done | v1 |
 | BAK-3 | A JSON export of tags, rules, aliases, implications and saved searches beside each scheduled and manual snapshot. | Done | v1 |
-| BAK-4 | Restore verifies the snapshot, migrates it forward, and keeps the database it replaces. | CLI only | v1 |
-| BAK-5 | In the app: when the last snapshot was taken, back up now, restore from a list. | Not built (the app does run the daily backup and reports a failure) | v1 |
+| BAK-4 | Restore verifies the snapshot, migrates it forward, and keeps the database it replaces. | Done (Settings > Library, with a confirmation that states what is lost) | v1 |
+| BAK-5 | In the app: when the last snapshot was taken, back up now, restore from a list. | Done (Settings > Library; Library > Back Up Now) | v1 |
 
 ### 4.12 Portable library and app copy (ADR 0012, [PORTABLE.md](PORTABLE.md))
 
@@ -212,8 +210,8 @@ In short, v1 still needs:
 | ID | Requirement | Status | Release |
 |---|---|---|---|
 | APP-1 | `miles-cli` reaches every capability. A new capability lands in the library and the CLI before the app. | Done | v1 |
-| APP-2 | The app reaches every capability a person needs without a terminal. Missing: LIB-7, IDX-6, TAG-7, AUT-2, AUT-5 (per kind), AUT-9, BAK-4, BAK-5. | Partial | v1 |
-| APP-3 | One per-root settings sheet for fetch-once, layer 4 and its kinds, auto-accept, exclusions, holdback days and managed mode. Today these are a context menu plus the managed-mode sheet. | Not built | v1 |
+| APP-2 | The app reaches every capability a person needs without a terminal. | Done (2026-11-30): the Settings window covers them; one-item patterns are edited there too | v1 |
+| APP-3 | One per-root settings page for fetch-once, layer 4 and its kinds, auto-accept, exclusions, holdback days and managed mode. | Done (Settings > Folders) | v1 |
 
 ### 4.14 Quality and verification (SECURITY.md, PLAN F)
 
@@ -269,12 +267,12 @@ You said the GUI is awkward, and named repeated confirmations and working throug
 
 | ID | Proposal |
 |---|---|
-| UI-13 | **Work lives in the main window, not in sheets.** The sidebar gains a section: Review (count), Duplicates (space to reclaim), Problems (failed jobs), History (the operations journal and the holdback). Choosing one replaces the grid. The separate Review window goes. |
-| UI-14 | **A short toolbar**: the search field with Ask beside it, a sort menu, a thumbnail size slider, the inspector switch. Actions on the selection move to the context menu and to menu bar commands, with the shortcuts they have today. Scan becomes a menu command once live indexing (IDX-5) is on. |
-| UI-15 | **A menu bar**: File (New Library, Add Folder, Open, Reveal, Move to Trash), Edit (Undo Miles' last change), View (sort, size, inspector), Image (Rotate), Library (Scan Now, Back Up Now, Restore…). |
-| UI-16 | **A Settings window** (⌘,) with three panes. Folders: one row per root, opening its settings (exclusions, AI, auto-accept, fetch-once, managed mode, holdback: APP-3). Tags: rules, aliases, implications (AUT-2, TAG-7). Library: backups and restore, AI availability (BAK-5, AUT-9). This is where the CLI-only items of APP-2 land. |
-| UI-17 | **Grid options**: thumbnail size from small up to 256 px, a sort menu that writes the `sort:` term, and badges on a cell for "not downloaded", "has duplicates" and "has suggestions". |
-| UI-18 | **Errors say what failed.** "Something went wrong" becomes the action and the reason, shown in the bottom bar unless you must act on it. |
+| UI-13 | *Done 2026-11-30.* **Work lives in the main window, not in sheets.** The sidebar gains a section: Review (count), Duplicates (space to reclaim), Problems (failed jobs), History (the operations journal and the holdback). Choosing one replaces the grid. The separate Review window goes. |
+| UI-14 | *Done 2026-11-30.* **A short toolbar**: the search field with Ask beside it, a sort menu, a thumbnail size slider, the inspector switch. Actions on the selection move to the context menu and to menu bar commands, with the shortcuts they have today. Scan becomes a menu command once live indexing (IDX-5) is on. |
+| UI-15 | *Done 2026-11-30.* **A menu bar**: File (New Library, Add Folder, Open, Reveal, Move to Trash), Edit (Undo Miles' last change), View (sort, size, inspector), Image (Rotate), Library (Scan Now, Back Up Now, Restore…). |
+| UI-16 | *Done 2026-11-30.* **A Settings window** (⌘,) with three panes. Folders: one row per root, opening its settings (exclusions, AI, auto-accept, fetch-once, managed mode, holdback: APP-3). Tags: rules, aliases, implications (AUT-2, TAG-7). Library: backups and restore, AI availability (BAK-5, AUT-9). This is where the CLI-only items of APP-2 land. |
+| UI-17 | *Done 2026-11-30.* **Grid options**: thumbnail size from small up to 256 px, a sort menu that writes the `sort:` term, and badges on a cell for "not downloaded", "has duplicates" and "has suggestions". |
+| UI-18 | *Done 2026-11-30.* **Errors say what failed.** "Something went wrong" becomes the action and the reason, shown in the bottom bar unless you must act on it. |
 
 ### 5.5 Review queue
 
@@ -332,7 +330,7 @@ Each step is shippable on its own. The order puts correctness of what already ex
 1. ~~**Wire up live indexing** (IDX-5) and **access detection** (IDX-15, was P-1)~~, done 2026-11-30.
 2. ~~**Scan defaults** (IDX-12, IDX-13) and marked folders (IDX-14)~~, done 2026-11-30 (ADR 0022).
 3. ~~**Confirmations and duplicates** (UI-1 to UI-12)~~, done 2026-11-30 (ADR 0023).
-4. **Main-window layout and Settings** (UI-13 to UI-18), which carries the CLI-only items into the app: per-root settings, rules and aliases, backup and restore, AI availability, registering an existing library (LIB-7).
+4. ~~**Main-window layout and Settings** (UI-13 to UI-18)~~, done 2026-11-30: per-root settings, rules and aliases, backup and restore, AI availability and registering an existing library (LIB-7) are in the app.
 5. **Core gaps**: `created:` (IDX-9), video and document thumbnails (VIEW-3), tags from document content (AUT-13, ADR first), other libraries' folders (IDX-8).
 6. **Review by tag** (UI-19, UI-20) and **tag maintenance** (P-2, if accepted).
 7. **Verification**: real home folder, real iCloud, the drive on your second Mac, UI checks (4.14, ICL-4, PRT-3).

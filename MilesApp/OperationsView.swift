@@ -78,7 +78,6 @@ struct OperationsView: View {
     @State private var tab = Tab.journal
     @State private var selectedBatch: String?
     @State private var confirmRelease: ReleaseRequest?
-    let onClose: () -> Void
 
     enum Tab: String, CaseIterable { case journal = "Changes", holdback = "Holdback" }
 
@@ -89,9 +88,8 @@ struct OperationsView: View {
         var count: Int
     }
 
-    init(model: AppModel, library: Library, onClose: @escaping () -> Void) {
+    init(model: AppModel, library: Library) {
         self.model = model
-        self.onClose = onClose
         _ops = State(initialValue: OperationsModel(library: library, fileSystem: model.fileSystem))
     }
 
@@ -103,7 +101,6 @@ struct OperationsView: View {
                 if ops.busy { ProgressView().controlSize(.small) }
                 if let message = ops.message { Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                 Spacer()
-                Button("Done") { if ops.changedFiles { model.filesChanged() }; onClose() }.keyboardShortcut(.cancelAction)
             }
             .padding(12)
             Divider()
@@ -112,8 +109,8 @@ struct OperationsView: View {
             case .holdback: holdback
             }
         }
-        .frame(minWidth: 760, minHeight: 480)
         .onAppear { ops.load() }
+        .onDisappear { if ops.changedFiles { model.filesChanged() } }
         .onChange(of: selectedBatch) { _, batch in ops.showDetail(batch) }
         .confirmationDialog("Send originals to the Trash now?", isPresented: Binding(get: { confirmRelease != nil }, set: { if !$0 { confirmRelease = nil } }), presenting: confirmRelease) { request in
             Button("Send \(request.count) to Trash", role: .destructive) { ops.release(batch: request.batch, operationID: request.operationID) }

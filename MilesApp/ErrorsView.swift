@@ -74,11 +74,9 @@ struct ErrorsView: View {
     @Bindable var model: AppModel
     @State private var errors: ErrorsModel
     @State private var selection: Set<Int64> = []
-    let onClose: () -> Void
 
-    init(model: AppModel, library: Library, onClose: @escaping () -> Void) {
+    init(model: AppModel, library: Library) {
         self.model = model
-        self.onClose = onClose
         _errors = State(initialValue: ErrorsModel(library: library, fileSystem: model.fileSystem))
     }
 
@@ -104,7 +102,7 @@ struct ErrorsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Errors").font(.headline)
+                Text("Problems").font(.headline)
                 if errors.loading { ProgressView().controlSize(.small) }
                 Text("\(errors.failures.count.formatted()) failed").foregroundStyle(.secondary)
                 if let message = errors.message { Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
@@ -115,7 +113,6 @@ struct ErrorsView: View {
                 Button("Clear All") { errors.clear(errors.failures.map(\.id)); selection = [] }
                     .disabled(errors.failures.isEmpty)
                     .help("Forget these errors. Work that is still due is queued again by the next scan")
-                Button("Done") { if errors.changedFiles { model.filesChanged() }; onClose() }.keyboardShortcut(.cancelAction)
             }
             .padding(12)
             Divider()
@@ -146,8 +143,8 @@ struct ErrorsView: View {
             }
             .padding(12)
         }
-        .frame(minWidth: 760, minHeight: 480)
         .onAppear { errors.load() }
+        .onDisappear { if errors.changedFiles { model.filesChanged() } }
         .onChange(of: selection) { _, _ in
             if model.quickLook.isShowing, let fileID = chosen.first?.job.fileID { showPreview(fileID: fileID) }  // follows the selection
         }

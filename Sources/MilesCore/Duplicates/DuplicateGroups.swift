@@ -30,6 +30,14 @@ public struct DuplicateGroup: Equatable, Identifiable, Sendable {
     public var extraBytes: Int64 { members.dropFirst().reduce(0) { $0 + $1.size } }
 }
 
+public struct DuplicateSummary: Equatable, Sendable {
+    public var exactGroups = 0
+    /// Space the extra exact copies take (an upper bound, as for `DuplicateGroup.extraBytes`).
+    public var exactBytes: Int64 = 0
+    public var nearGroups = 0
+    public init() {}
+}
+
 /// Which copy to keep, as a suggestion only: Miles never picks for the user (ADR 0007).
 public struct KeepSuggestion: Equatable, Sendable {
     public var fileID: Int64
@@ -102,6 +110,38 @@ extension Library {
                 \(limit == nil ? "" : "LIMIT \(max(limit ?? 0, 0))")
                 """)
             return try rows.compactMap { try Self.loadGroup(db, id: $0["id"]) }
+        }
+    }
+
+    /// Open groups and the space their extra copies take, for the sidebar (UI-13), without loading the groups.
+    public func duplicateSummary() throws -> DuplicateSummary {
+        try database.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT g.kind, (COUNT(*) - 1) * MAX(f.size) AS extra FROM dup_group g
+                JOIN dup_member m ON m.groupID = g.id JOIN file f ON f.id = m.fileID AND f.missingSince IS NULL
+                WHERE g.status = 'open'
+                GROUP BY g.id HAVING COUNT(DISTINCT f.volumeID || ':' || f.fileID) >= 2
+                """)
+            var summary = DuplicateSummary()
+            for row in rows {
+                if (row["kind"] as String) == DuplicateGroup.Kind.exact.rawValue {
+                    summary.exactGroups += 1
+                    summary.exactBytes += row["extra"] as Int64
+                } else {
+                    summary.nearGroups += 1
+                }
+            }
+            return summary
+        }
+    }
+
+    /// Files in an open duplicate group, exact or similar, for the grid's badge (UI-17).
+    public func fileIDsWithOpenDuplicates() throws -> Set<Int64> {
+        try database.read { db in
+            Set(try Int64.fetchAll(db, sql: """
+                SELECT DISTINCT m.fileID FROM dup_member m JOIN dup_group g ON g.id = m.groupID
+                JOIN file f ON f.id = m.fileID AND f.missingSince IS NULL WHERE g.status = 'open'
+                """))
         }
     }
 

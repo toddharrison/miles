@@ -19,6 +19,164 @@ final class AppModel {
     /// A background scan changed the index; the grid and sidebar reload shortly, once for a burst of changes.
     private var indexRefreshScheduled = false
     private var indexContentChanged = false
+    // MARK: Main window (UI-13 to UI-17)
+
+    /// Work that replaces the grid in the main window, chosen in the sidebar (UI-13). Nil shows the files.
+    enum Workspace: Hashable { case review, duplicates, problems, history }
+    var workspace: Workspace?
+    /// The duplicates being gone through, kept while the library is open so decisions survive looking elsewhere (UI-6).
+    private(set) var duplicates: DuplicatesModel?
+    // What the menu bar commands show or hide (UI-14, UI-15).
+    var showingInspector = true
+    var showingAsk = false
+    var showingSaveSearch = false
+    var showingMoveRename = false
+    var showingTags = false
+    /// The grid's thumbnail side in points (UI-17). Remembered on this Mac only, as a viewing preference.
+    var thumbnailSize: Double = AppModel.storedThumbnailSize {
+        didSet { UserDefaults(suiteName: "app.miles.Miles")?.set(thumbnailSize, forKey: "thumbnailSize") }
+    }
+    static let thumbnailSizes: ClosedRange<Double> = 64...256
+    private static var storedThumbnailSize: Double {
+        let stored = UserDefaults(suiteName: "app.miles.Miles")?.double(forKey: "thumbnailSize") ?? 0
+        return stored == 0 ? 138 : min(max(stored, thumbnailSizes.lowerBound), thumbnailSizes.upperBound)
+    }
+    func resizeThumbnails(by step: Double) {
+        thumbnailSize = min(max(thumbnailSize + step, Self.thumbnailSizes.lowerBound), Self.thumbnailSizes.upperBound)
+    }
+    /// The root the Settings window shows, when a folder's context menu asked for it.
+    var settingsRootID: Int64? { didSet { if settingsRootID != nil, oldValue != settingsRootID { settingsTab = .folders } } }
+    enum SettingsTab: Hashable { case folders, tags, library }
+    var settingsTab = SettingsTab.folders
+    /// For the sidebar's Duplicates row and the grid's badges (UI-13, UI-17).
+    private(set) var duplicateSummary = DuplicateSummary()
+    private(set) var filesWithDuplicates: Set<Int64> = []
+    private(set) var filesWithSuggestions: Set<Int64> = []
+    /// For the Settings window's Library pane (UI-16).
+    private(set) var backups: [BackupInfo] = []
+    private(set) var aiStatus: [AIPipeline.Status] = []
+
+    /// The sort the search box asks for; the sort menu reads and writes it as a `sort:` term (UI-17).
+    var currentSort: QuerySort? { QueryText.sort(in: query) }
+
+    func setSort(_ sort: QuerySort?) {
+        query = QueryText.withSort(query, sort)
+        refresh()
+    }
+
+    func showWorkspace(_ workspace: Workspace) { self.workspace = workspace }
+
+    private func reloadBadges() {
+        guard let library else { return }
+        Task {
+            let (summary, dups, suggested) = await Task.detached {
+                ((try? library.duplicateSummary()) ?? DuplicateSummary(), (try? library.fileIDsWithOpenDuplicates()) ?? [],
+                 (try? library.fileIDsWithSuggestions()) ?? [])
+            }.value
+            guard self.library === library else { return }
+            duplicateSummary = summary
+            if filesWithDuplicates != dups { filesWithDuplicates = dups }
+            if filesWithSuggestions != suggested { filesWithSuggestions = suggested }
+        }
+    }
+
+    // MARK: Settings (UI-16)
+
+    func reloadBackups() {
+        backups = ((try? library?.backups()) ?? []).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func reloadAIStatus() {
+        let ai = ai
+        Task { aiStatus = await ai.status() }
+    }
+
+    func backUpNow() {
+        guard let library else { return }
+        Task {
+            let result = await Task.detached { Result { try library.createBackup(kind: .manual) } }.value
+            guard self.library === library else { return }
+            switch result {
+            case .success: show(Notice(message: "Backed up Miles' data (your files are not part of it)."))
+            case .failure(let error): fail("back up Miles' data", error)
+            }
+            reloadBackups()
+        }
+    }
+
+    /// Restores Miles' data from a snapshot (ADR 0005). Ends what the current data holds, so the caller confirms first.
+    /// The library closes, the snapshot is verified and migrated, the current database is kept as a snapshot, and the
+    /// library opens again and is scanned, since the index may differ from the disk.
+    func restore(_ backup: BackupInfo) {
+        guard let library else { return }
+        let id = library.id, directory = library.directory, fs = fileSystem
+        closeLibrary()
+        Task {
+            let result = await Task.detached { Result { try LibraryRestore.restore(snapshotPath: backup.path, toLibraryAt: directory, fileSystem: fs) } }.value
+            openLibrary(id)
+            switch result {
+            case .success(let restored):
+                show(Notice(message: "Restored Miles' data from \(backup.createdAt.formatted(date: .abbreviated, time: .shortened))"
+                            + (restored.migrated ? " and brought it up to date" : "") + ". The data it replaced is kept as a snapshot. Scanning to match your files."))
+                scan()
+            case .failure(let error): fail("restore the backup", error)
+            }
+        }
+    }
+
+    /// Adds a library folder that is not in this Mac's list yet, such as a portable library on a drive (LIB-7).
+    func addExistingLibrary() {
+        let panel = NSOpenPanel()
+        panel.title = "Add Existing Library"
+        panel.message = "Choose a Miles library folder, for example one on a drive you use with another Mac."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let open = library, open.directory == url.path { show(Notice(message: "That library is already open.")); return }
+        do {
+            let found = try Library.open(at: url.path, fileSystem: fileSystem)
+            registry.register(found, name: url.lastPathComponent)
+            try found.close()
+            libraries = registry.libraries
+            show(Notice(message: "Added \(url.lastPathComponent). Choose it from the library menu to open it."))
+        } catch {
+            fail("add the library", error)
+        }
+    }
+
+    func setExclusions(_ patterns: [String], root id: Int64) {
+        do { try library?.setExclusions(patterns, forRoot: id); reloadRoots(); rescan(rootID: id, path: "") }
+        catch { fail("change the exclusions", error) }
+    }
+
+    func setFolderItemPatterns(_ patterns: [String], root id: Int64) {
+        do { try library?.setFolderItemPatterns(patterns, forRoot: id); reloadRoots(); rescan(rootID: id, path: "") }
+        catch { fail("change the folders kept as one item", error) }
+    }
+
+    /// The file kinds the on-device language model may read in a root; empty turns it off (ADR 0010, AUT-5).
+    func setLayer4Kinds(_ kinds: Set<FileKind>, root id: Int64) {
+        do {
+            try library?.setLayer4Kinds(kinds, forRoot: id)
+            reloadRoots()
+            if !kinds.isEmpty { queueAIWork() }
+        } catch {
+            fail("change the language model setting", error)
+        }
+    }
+
+    /// Runs `change` on the library and reports a failure as `action`. For the Settings window's small edits.
+    @discardableResult
+    func edit(_ action: String, _ change: (Library) throws -> Void) -> Bool {
+        guard let library else { return false }
+        do { try change(library); return true }
+        catch { fail(action, error); return false }
+    }
+
+    /// Folder rules changed: their tags are due again on the files they cover (ADR 0014).
+    func rulesChanged() { queueAIWork() }
+
     /// Per root, the folders the last scans could not read, usually for want of Full Disk Access (P-1).
     private(set) var unreadableFolders: [Int64: [String]] = [:]
     /// A root whose unreadable folders are being shown. Set by the user, or once per root per session when they first appear.
@@ -49,7 +207,16 @@ final class AppModel {
     private(set) var translating = false
     /// A fetch-once batch that is large enough to need the user's approval (ADR 0011).
     var pendingFetch: FetchPlan?
-    var errorMessage: String?
+    /// A problem to report. It goes to the bar at the bottom of the window, not an alert, since nothing needs
+    /// the user to act on it at once (UI-18). Prefer `fail(_:_:)`, which says what failed.
+    var errorMessage: String? {
+        didSet { if let message = errorMessage { errorMessage = nil; show(Notice(message: message, isWarning: true)) } }
+    }
+
+    /// Reports that an action failed, saying which action and why (UI-18).
+    func fail(_ action: String, _ error: Error) {
+        show(Notice(message: "Could not \(action): \(error.localizedDescription)", isWarning: true))
+    }
     /// Why the wanted library is not open (drive not connected, locked, newer schema), shown in place of the grid (ADR 0012).
     private(set) var unavailable: (libraryName: String, availability: LibraryAvailability)?
     /// A lock Miles cannot show to be dead. Opening waits for the user's explicit confirmation.
@@ -203,8 +370,10 @@ final class AppModel {
             runScheduledBackup()
             startJobQueue(for: opened)
             startIndexing(for: opened)
+            duplicates = DuplicatesModel(library: opened, fileSystem: fileSystem)
+            reloadBackups()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("open the library", error)
         }
     }
 
@@ -243,8 +412,10 @@ final class AppModel {
             reloadTags()
             startJobQueue(for: created)
             startIndexing(for: created)
+            duplicates = DuplicatesModel(library: created, fileSystem: fileSystem)
+            reloadBackups()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("create the library", error)
         }
     }
 
@@ -329,7 +500,7 @@ final class AppModel {
     func markFolderAsOneItem(_ ref: FolderRef) {
         guard let library, !ref.path.isEmpty else { return }
         do { try library.markFolderAsOneItem(rootID: ref.rootID, relativePath: ref.path) }
-        catch { errorMessage = error.localizedDescription; return }
+        catch { fail("keep the folder as one item", error); return }
         if let folder = selectedFolderPath, folder == ref.path || folder.hasPrefix(ref.path + "/") { selectRoot(ref.rootID) }
         rescan(rootID: ref.rootID, path: ref.path)
     }
@@ -338,7 +509,7 @@ final class AppModel {
     func unmarkFolderItem(_ file: IndexedFile) {
         guard let library else { return }
         do { try library.unmarkFolderItem(rootID: file.rootID, relativePath: file.relativePath) }
-        catch { errorMessage = error.localizedDescription; return }
+        catch { fail("index the folder's contents again", error); return }
         rescan(rootID: file.rootID, path: file.relativePath)
     }
 
@@ -425,6 +596,13 @@ final class AppModel {
         indexRefreshScheduled = false
         indexContentChanged = false
         unreadableFolders = [:]
+        if let duplicates { undoManager?.removeAllActions(withTarget: duplicates) }
+        duplicates = nil
+        workspace = nil
+        backups = []
+        duplicateSummary = DuplicateSummary()
+        filesWithDuplicates = []
+        filesWithSuggestions = []
         // Undo entries name batches of this library; another library's journal does not have them.
         undoManager?.removeAllActions(withTarget: self)
         notice = nil
@@ -474,7 +652,7 @@ final class AppModel {
             try? indexer?.refreshWatches()
             scan()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("add the folder", error)
         }
     }
 
@@ -488,7 +666,7 @@ final class AppModel {
             try? indexer?.refreshWatches()
             refresh()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("stop indexing the folder", error)
         }
     }
 
@@ -497,7 +675,7 @@ final class AppModel {
             try library?.setFetchOnce(enabled, forRoot: id)
             reloadRoots()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("change fetch-once", error)
         }
     }
 
@@ -508,18 +686,7 @@ final class AppModel {
             reloadRoots()
             scan()
         } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// Layer 4 (LLM/VLM) is off by default; this turns it on for images and text in one root, or off again (ADR 0010).
-    func setLayer4(_ enabled: Bool, root id: Int64) {
-        do {
-            try library?.setLayer4Kinds(enabled ? [.image, .text] : [], forRoot: id)
-            reloadRoots()
-            if enabled { queueAIWork() }
-        } catch {
-            errorMessage = error.localizedDescription
+            fail("change hidden folders", error)
         }
     }
 
@@ -528,24 +695,24 @@ final class AppModel {
             try library?.setAutoAcceptThreshold(threshold, forRoot: id)
             reloadRoots()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("change auto-accept", error)
         }
     }
 
     /// Managed mode is per root and opt-in (ADR 0001, 0004).
     func setManaged(_ managed: Bool, root id: Int64) {
         do { try library?.setManaged(managed, forRoot: id); reloadRoots() }
-        catch { errorMessage = error.localizedDescription }
+        catch { fail("change managed mode", error) }
     }
 
     func setStandardizationRule(_ rule: StandardizationRule?, root id: Int64) {
         do { try library?.setStandardizationRule(rule, forRoot: id); reloadRoots() }
-        catch { errorMessage = error.localizedDescription }
+        catch { fail("save the standardization rule", error) }
     }
 
     func setHoldback(days: Int?, releaseImmediately: Bool?, root id: Int64) {
         do { try library?.setHoldback(days: days, releaseImmediately: releaseImmediately, forRoot: id); reloadRoots() }
-        catch { errorMessage = error.localizedDescription }
+        catch { fail("change the holdback", error) }
     }
 
     /// Files were moved, renamed, trashed or re-encoded by an operation: reload everything that shows them.
@@ -648,7 +815,7 @@ final class AppModel {
             guard self.library === library else { return }
             switch result {
             case .success(let p): applyOrPreview(p, library: library)
-            case .failure(let error): errorMessage = error.localizedDescription
+            case .failure(let error): fail("prepare moving the files to the Trash", error)
             }
         }
     }
@@ -670,7 +837,7 @@ final class AppModel {
             guard self.library === library else { return }
             switch result {
             case .success(let p): applyOrPreview(p, library: library)
-            case .failure(let error): errorMessage = error.localizedDescription
+            case .failure(let error): fail("prepare the rotation", error)
             }
         }
     }
@@ -709,7 +876,7 @@ final class AppModel {
     private func applyFolderFilter(_ filter: FolderFilter) {
         guard let library, filter != folderFilter else { return }
         folderFilter = filter
-        do { try library.setFolderFilter(filter) } catch { errorMessage = error.localizedDescription }
+        do { try library.setFolderFilter(filter) } catch { fail("save the folder view", error) }
         refresh()
     }
 
@@ -817,7 +984,7 @@ final class AppModel {
             guard self.library === library else { return }
             switch result {
             case .success: jobQueue?.start()
-            case .failure(let error): errorMessage = error.localizedDescription
+            case .failure(let error): fail("analyze the files again", error)
             }
         }
     }
@@ -832,7 +999,7 @@ final class AppModel {
             }.value
             guard self.library === library, let (list, count, namespaces) = result else { return }
             suggestions = list
-            suggestionCount = count
+            if suggestionCount != count { suggestionCount = count; reloadBadges() }
             suggestionNamespaces = namespaces
         }
     }
@@ -846,7 +1013,7 @@ final class AppModel {
             suggestionCount = max(suggestionCount - 1, 0)
             if accept { refresh() }
         } catch {
-            errorMessage = error.localizedDescription
+            fail("save the review decision", error)
             reloadSuggestions()
         }
     }
@@ -864,7 +1031,7 @@ final class AppModel {
             suggestionCount = max(suggestionCount - list.count, 0)
             if accept { refresh(); reloadTags() }
         } catch {
-            errorMessage = error.localizedDescription
+            fail("save the review decisions", error)
             reloadSuggestions()
         }
     }
@@ -875,7 +1042,7 @@ final class AppModel {
             reloadSuggestions()
             refresh()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("accept the suggestions", error)
         }
     }
 
@@ -894,7 +1061,7 @@ final class AppModel {
             translating = false
             switch result {
             case .success(let t): translation = t
-            case .failure(let error): errorMessage = error.localizedDescription
+            case .failure(let error): fail("write a search from your words", error)
             }
         }
     }
@@ -929,6 +1096,7 @@ final class AppModel {
             case .success(let (found, total)):
                 files = found
                 totalFiles = total
+                reloadBadges()
                 queryError = nil
                 let present = Set(found.map(\.id))
                 if !selectedFileIDs.isSubset(of: present) { selectedFileIDs.formIntersection(present) }
@@ -936,7 +1104,7 @@ final class AppModel {
             case .failure(let error):
                 // A query the parser refused is the user's to fix, so it is shown by the search box, not as an alert.
                 if error is QueryError { queryError = error.localizedDescription }
-                else { errorMessage = error.localizedDescription }
+                else { fail("search", error) }
             }
         }
     }
@@ -959,7 +1127,7 @@ final class AppModel {
             activeSaved = try library.saveSearch(name: name, query: query.trimmingCharacters(in: .whitespacesAndNewlines))
             reloadSavedSearches()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("save the search", error)
         }
     }
 
@@ -969,12 +1137,13 @@ final class AppModel {
             if activeSaved?.id == saved.id { activeSaved = nil }
             reloadSavedSearches()
         } catch {
-            errorMessage = error.localizedDescription
+            fail("delete the saved search", error)
         }
     }
 
     /// Runs a saved search from the sidebar. It searches all folders; the stored query may name a root itself.
     func run(_ saved: SavedSearch) {
+        workspace = nil
         query = saved.query
         activeSaved = saved
         if selectedRootID != nil { selectedRootID = nil } else { refresh() }
@@ -982,6 +1151,7 @@ final class AppModel {
 
     /// Picks a folder in the sidebar. Leaving a saved search keeps its query in the box for the user to edit.
     func selectRoot(_ id: Int64?) {
+        workspace = nil
         let wasSaved = activeSaved != nil
         let wasFolder = selectedFolderPath != nil
         activeSaved = nil
@@ -991,6 +1161,7 @@ final class AppModel {
 
     /// Shows one folder and everything below it, like selecting a root does. The checkboxes are untouched.
     func selectFolder(_ ref: FolderRef) {
+        workspace = nil
         let wasSaved = activeSaved != nil
         activeSaved = nil
         let path = ref.path.isEmpty ? nil : ref.path
@@ -1142,7 +1313,7 @@ final class AppModel {
                 NSWorkspace.shared.open(URL(fileURLWithPath: path))
                 if placeholder { thumbnailGeneration += 1; refresh() }
             case .failure(let error):
-                errorMessage = error.localizedDescription
+                fail("open the file", error)
             }
         }
     }

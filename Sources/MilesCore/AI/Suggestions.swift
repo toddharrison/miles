@@ -307,3 +307,12 @@ extension Library {
         return added
     }
 }
+
+extension Library {
+    /// Files with AI suggestions waiting for review, for the grid's badge (UI-17).
+    public func fileIDsWithSuggestions() throws -> Set<Int64> {
+        try database.read { db in
+            Set(try Int64.fetchAll(db, sql: "SELECT DISTINCT fileID FROM file_tag WHERE status = 'suggested'"))
+        }
+    }
+}

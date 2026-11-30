@@ -7,6 +7,20 @@ public struct TagInfo: Equatable, Sendable {
     public var fileCount: Int
 }
 
+/// Another name for a tag (ADR 0008).
+public struct TagAlias: Equatable, Sendable {
+    public var alias: TagName
+    public var tag: TagName
+    public init(alias: TagName, tag: TagName) { self.alias = alias; self.tag = tag }
+}
+
+/// A search for `implies` also finds files tagged `tag` (ADR 0008).
+public struct TagImplication: Equatable, Sendable {
+    public var tag: TagName
+    public var implies: TagName
+    public init(tag: TagName, implies: TagName) { self.tag = tag; self.implies = implies }
+}
+
 public struct FileTagInfo: Equatable, Sendable {
     public var name: TagName
     public var source: String
@@ -109,6 +123,35 @@ extension Library {
         try database.write { db in
             try db.execute(sql: "DELETE FROM tag_alias WHERE name = ? AND namespaceID = (SELECT id FROM namespace WHERE name = ?)",
                            arguments: [alias.value, alias.namespace])
+        }
+    }
+
+    /// Every alias with the tag it stands for, by alias name.
+    public func aliases() throws -> [TagAlias] {
+        try database.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT an.name AS aliasNamespace, a.name AS alias, tn.name AS tagNamespace, t.name AS tag
+                FROM tag_alias a JOIN namespace an ON an.id = a.namespaceID
+                JOIN tag t ON t.id = a.tagID JOIN namespace tn ON tn.id = t.namespaceID
+                ORDER BY an.name, a.name
+                """).map {
+                TagAlias(alias: try TagName(namespace: $0["aliasNamespace"], value: $0["alias"]),
+                         tag: try TagName(namespace: $0["tagNamespace"], value: $0["tag"]))
+            }
+        }
+    }
+
+    /// Every implication, by the implying tag.
+    public func implications() throws -> [TagImplication] {
+        try database.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT an.name AS ans, a.name AS a, bn.name AS bns, b.name AS b FROM tag_implication i
+                JOIN tag a ON a.id = i.tagID JOIN namespace an ON an.id = a.namespaceID
+                JOIN tag b ON b.id = i.impliesTagID JOIN namespace bn ON bn.id = b.namespaceID
+                ORDER BY an.name, a.name, bn.name, b.name
+                """).map {
+                TagImplication(tag: try TagName(namespace: $0["ans"], value: $0["a"]), implies: try TagName(namespace: $0["bns"], value: $0["b"]))
+            }
         }
     }
 

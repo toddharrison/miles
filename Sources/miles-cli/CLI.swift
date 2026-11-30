@@ -37,8 +37,8 @@ enum CLI {
       tag remove <file-id> <tag>...
       tag show <file-id>                      tags on a file, with source and status
       tag list                                every tag with its file count
-      tag alias <alias> <tag> | tag unalias <alias>
-      tag imply <tag> <implied> | tag unimply <tag> <implied>
+      tag alias <alias> <tag> | tag unalias <alias> | tag aliases
+      tag imply <tag> <implied> | tag unimply <tag> <implied> | tag implications
       backup now | backup list                snapshot Miles' own data now (database plus a JSON export of tags), or list snapshots
       restore list                            snapshots available to restore (the library must not be open elsewhere)
       restore <snapshot|latest> [--apply]     show what restoring would do; --apply does it (the current database is kept first)
@@ -573,7 +573,7 @@ enum CLI {
     }
 
     static func tagCommand(_ args: inout [String], library: Library) throws {
-        let usage = "usage: tag add|remove <file-id> <tag>... | tag show <file-id> | tag list | tag alias <alias> <tag> | tag unalias <alias> | tag imply|unimply <tag> <implied>"
+        let usage = "usage: tag add|remove <file-id> <tag>... | tag show <file-id> | tag list | tag alias <alias> <tag> | tag unalias <alias> | tag aliases | tag imply|unimply <tag> <implied> | tag implications"
         guard let sub = args.first else { throw Failure(message: usage) }
         args.removeFirst()
         switch sub {
@@ -603,6 +603,10 @@ enum CLI {
         case "unalias":
             guard args.count == 1 else { throw Failure(message: "usage: tag unalias <alias>") }
             try library.removeAlias(args[0])
+        case "aliases":
+            for a in try library.aliases() { print("\(a.alias.display)\t-> \(a.tag.display)") }
+        case "implications":
+            for i in try library.implications() { print("\(i.tag.display)\timplies \(i.implies.display)") }
         case "imply", "unimply":
             guard args.count == 2 else { throw Failure(message: "usage: tag \(sub) <tag> <implied>") }
             if sub == "imply" { try library.addImplication(args[0], implies: args[1]) } else { try library.removeImplication(args[0], implies: args[1]) }

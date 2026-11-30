@@ -4,9 +4,9 @@ import MilesCore
 import Observation
 import SwiftUI
 
-/// Duplicate groups and the decisions made about them in this session (UI-6). Going through groups only records
-/// decisions; nothing on disk changes until the user applies them all in one previewed batch. Decisions are not
-/// kept between launches. Miles never picks an action or a copy (ADR 0007); its keep suggestion is only a hint.
+/// Duplicate groups and the decisions made about them (UI-6). Going through groups only records decisions; nothing on
+/// disk changes until the user applies them all in one previewed batch. Decisions last while the library is open, so
+/// looking at the files and coming back loses none; they are not kept between launches. Miles never picks an action or a copy (ADR 0007); its keep suggestion is only a hint.
 @MainActor @Observable
 final class DuplicatesModel {
     let library: Library
@@ -178,24 +178,17 @@ final class DuplicatesModel {
     }
 }
 
+/// The duplicates workspace in the main window (UI-13).
 struct DuplicatesView: View {
     @Bindable var model: AppModel
-    @State private var dups: DuplicatesModel
+    @Bindable var dups: DuplicatesModel
     @Environment(\.undoManager) private var undoManager
     @State private var tab = Tab.exact
     @State private var exactSelection: ExactItem?
     @State private var nearIndex = 0
-    @State private var confirmingClose = false
-    let onClose: () -> Void
 
     enum Tab: Hashable { case exact, similar }
     enum ExactItem: Hashable { case pair(String), group(Int64) }
-
-    init(model: AppModel, library: Library, onClose: @escaping () -> Void) {
-        self.model = model
-        self.onClose = onClose
-        _dups = State(initialValue: DuplicatesModel(library: library, fileSystem: model.fileSystem))
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -206,7 +199,6 @@ struct DuplicatesView: View {
             case .similar: SimilarImagesPane(model: model, dups: dups, index: $nearIndex)
             }
         }
-        .frame(minWidth: 960, minHeight: 600)
         .onAppear { dups.undoManager = undoManager; dups.load() }
         .onChange(of: undoManager) { _, manager in dups.undoManager = manager }
         .sheet(item: $dups.preview) { preview in
@@ -215,17 +207,10 @@ struct DuplicatesView: View {
                 model.finished(result)
             }
         }
-        .confirmationDialog("You have \(ChangePreview.count(dups.pendingCount, "decision", "decisions")) not applied",
-                            isPresented: $confirmingClose, titleVisibility: .visible) {
-            Button("Review and Apply…") { dups.reviewDecisions() }
-            Button("Discard Them", role: .destructive) { dups.discardDecisions(); onClose() }
-            Button("Keep Deciding", role: .cancel) {}
-        } message: {
-            Text("Decisions are only kept while this view is open. Nothing has changed on disk yet.")
+        .onChange(of: dups.errorMessage) { _, message in
+            // Problems go to the window's bar, like every other (UI-18).
+            if let message { model.errorMessage = message; dups.errorMessage = nil }
         }
-        .alert("Something went wrong", isPresented: Binding(get: { dups.errorMessage != nil }, set: { if !$0 { dups.errorMessage = nil } })) {
-            Button("OK") { dups.errorMessage = nil }
-        } message: { Text(dups.errorMessage ?? "") }
     }
 
     private var header: some View {
@@ -249,8 +234,10 @@ struct DuplicatesView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(dups.pendingCount == 0)
                 .help("See everything your decisions would do in one preview, then apply them as one batch you can undo")
-            Button("Done") { if dups.pendingCount > 0 { confirmingClose = true } else { onClose() } }
-                .keyboardShortcut(.cancelAction)
+            if dups.pendingCount > 0 {
+                Button("Discard", role: .destructive) { dups.discardDecisions() }
+                    .help("Forget the decisions not applied yet. Nothing has changed on disk")
+            }
         }
         .padding(12)
     }

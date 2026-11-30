@@ -68,6 +68,7 @@ public struct QuerySort: Equatable, Sendable {
     public enum Key: String, CaseIterable, Sendable { case name, path, size, date, created, kind, random }
     public var key: Key
     public var descending: Bool
+    public init(key: Key, descending: Bool) { self.key = key; self.descending = descending }
 }
 
 public struct ParsedQuery: Equatable, Sendable {

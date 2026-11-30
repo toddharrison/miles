@@ -4,7 +4,7 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 **How to use this file:** it lists only work that is not done, by spec ID, in the order of [SPEC.md section 8](SPEC.md#8-suggested-order-of-work). Work top to bottom. Tick a box only when the task is done and its tests pass, then remove it once it has landed, and set its status in SPEC.md in the same commit. When a task changes a decision, write or supersede an ADR first. Update the README, [DATA-MODEL.md](DATA-MODEL.md), SPEC.md and this file in the same commit as the code they describe.
 
-**Status:** ADRs 0001–0020, 0022 and 0023 accepted; 0021 is implemented and proposed, awaiting your acceptance (Q8). Steps 0 to 9 of the original plan, and SPEC steps 1 to 3 (IDX-5, IDX-12 to IDX-15, UI-1 to UI-12) are done.
+**Status:** ADRs 0001–0020, 0022 and 0023 accepted; 0021 is implemented and proposed, awaiting your acceptance (Q8). Steps 0 to 9 of the original plan, and SPEC steps 1 to 4 (IDX-5, IDX-12 to IDX-15, UI-1 to UI-18, APP-2, APP-3) are done.
 
 ## Modules
 
@@ -16,15 +16,6 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 | `miles-cli` | Every capability without the UI |
 
 ## Remaining work for v1
-
-### 4. Main window and Settings (SPEC 5.4); the CLI-only items reach the app (APP-2)
-- [ ] UI-13 to UI-15: work in the main window instead of sheets, a short toolbar, a menu bar
-- [ ] UI-16 and APP-3: a Settings window with one settings sheet per root (fetch-once, layer 4 and its kinds AUT-5, auto-accept, exclusions IDX-6, hidden folders, one-item patterns IDX-14, holdback days, managed mode)
-- [ ] AUT-2 and TAG-7: per-root folder rules, aliases and implications in Settings
-- [ ] BAK-4 and BAK-5: last snapshot, back up now, restore from a list (restore needs the library closed)
-- [ ] AUT-9: AI availability shown in the app, with the reason when unavailable
-- [ ] LIB-7: register an existing portable library on a second Mac (the registry is per Mac; see [PORTABLE.md](PORTABLE.md))
-- [ ] UI-17 and UI-18: grid size and sort options, cell badges, errors that say what failed
 
 ### 5. Core gaps
 - [ ] IDX-9: `created:` and `sort:created`, a creation-date column (scanner and `FileSystem` change, with a migration)
