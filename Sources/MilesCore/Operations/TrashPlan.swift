@@ -70,6 +70,16 @@ extension Library {
         if let keep = plan.keepFileID { try verifyKeptCopy(id: keep, check: .contentIfKnown, fileSystem: fs) }
         if plan.steps.count > 1 { _ = try backupBeforeBulkOperation(now: now) }
         let batch = UUID().uuidString
+        try runTrash(plan, batch: batch, fileSystem: fs, now: now, into: &outcome)
+        if !outcome.resolvedFileIDs.isEmpty || !outcome.failures.isEmpty { outcome.batch = batch }
+        if outcome.batch != nil, try operations(batch: batch, limit: 1).isEmpty { outcome.batch = nil }
+        try refreshDuplicateGroups()
+        return outcome
+    }
+
+    /// The journaled part of a trash plan, inside a batch the caller owns. The kept copy, if any, must already have
+    /// been verified. Takes no backup and does not refresh the groups.
+    func runTrash(_ plan: TrashPlan, batch: String, fileSystem fs: FileSystem, now: Date, into outcome: inout ResolutionOutcome) throws {
         for step in plan.steps where step.fileID != plan.keepFileID {
             do {
                 try recordFullHashIfMissing(fileID: step.fileID, fileSystem: fs)
@@ -80,10 +90,6 @@ extension Library {
                 outcome.failures.append((step.fileID, error.localizedDescription))
             }
         }
-        if !outcome.resolvedFileIDs.isEmpty || !outcome.failures.isEmpty { outcome.batch = batch }
-        if outcome.batch != nil, try operations(batch: batch, limit: 1).isEmpty { outcome.batch = nil }
-        try refreshDuplicateGroups()
-        return outcome
     }
 
     /// Hashes a local, unchanged file whose full hash is not recorded yet.

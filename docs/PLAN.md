@@ -4,7 +4,7 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 
 **How to use this file:** it lists only work that is not done, by spec ID, in the order of [SPEC.md section 8](SPEC.md#8-suggested-order-of-work). Work top to bottom. Tick a box only when the task is done and its tests pass, then remove it once it has landed, and set its status in SPEC.md in the same commit. When a task changes a decision, write or supersede an ADR first. Update the README, [DATA-MODEL.md](DATA-MODEL.md), SPEC.md and this file in the same commit as the code they describe.
 
-**Status:** ADRs 0001–0020, 0022 and 0023 accepted; 0021 is implemented and proposed, awaiting your acceptance (Q8). Steps 0 to 9 of the original plan, SPEC steps 1 and 2 (IDX-5, IDX-12 to IDX-15) and the confirmations (UI-1 to UI-5) are done.
+**Status:** ADRs 0001–0020, 0022 and 0023 accepted; 0021 is implemented and proposed, awaiting your acceptance (Q8). Steps 0 to 9 of the original plan, and SPEC steps 1 to 3 (IDX-5, IDX-12 to IDX-15, UI-1 to UI-12) are done.
 
 ## Modules
 
@@ -16,9 +16,6 @@ Structure and target are in [ADR 0013](decisions/0013-project-structure-and-depl
 | `miles-cli` | Every capability without the UI |
 
 ## Remaining work for v1
-
-### 3. Confirmations and duplicates (SPEC 5.2, 5.3)
-- [ ] UI-6 to UI-12: decide first and apply once, exact and similar as separate lists, exact copies by location and by folder, similar images side by side with their keys, merge tags on by default
 
 ### 4. Main window and Settings (SPEC 5.4); the CLI-only items reach the app (APP-2)
 - [ ] UI-13 to UI-15: work in the main window instead of sheets, a short toolbar, a menu bar

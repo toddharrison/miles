@@ -197,6 +197,50 @@ extension ChangePreview {
             })
     }
 
+    /// Every decision made while going through duplicate groups, applied in one batch (UI-6). Merging tags is stated
+    /// here, since it is on by default (UI-12).
+    init(decisions plan: DuplicateBatchPlan, library: Library, fileSystem fs: FileSystem) {
+        let trashed = plan.steps.filter { $0.kind == .trash }.count
+        let cloned = plan.steps.filter { $0.kind == .clone }.count
+        var parts: [String] = []
+        if trashed > 0 { parts.append("move \(ChangePreview.count(trashed, "copy", "copies")) to the Trash") }
+        if cloned > 0 { parts.append("replace \(ChangePreview.count(cloned, "copy", "copies")) with clones") }
+        if !plan.reviewedGroupIDs.isEmpty { parts.append("leave \(ChangePreview.count(plan.reviewedGroupIDs.count, "group", "groups")) as they are") }
+        let sentence = parts.isEmpty ? "Nothing to do" : parts.joined(separator: ", ")
+        var notes: [String] = []
+        if trashed > 0 { notes.append("Copies go to the Trash. One Undo puts the whole batch back while they are still there.") }
+        if cloned > 0 { notes.append("A clone keeps its path valid and shares the kept copy's storage.") }
+        let merging = plan.resolutions.contains(where: \.mergeTags) || plan.trashes.contains { $0.plan.mergeTagsInto != nil }
+        if !plan.tagsToMerge.isEmpty {
+            let shown = plan.tagsToMerge.prefix(12).joined(separator: ", ") + (plan.tagsToMerge.count > 12 ? " and \(plan.tagsToMerge.count - 12) more" : "")
+            notes.append("Tags are merged: the kept copies gain \(shown).")
+        } else if merging {
+            notes.append("Tags are merged, but the copies that go have no tags the kept ones lack.")
+        } else {
+            notes.append("Tags are not merged: tags only on the copies that go are lost with them.")
+        }
+        if plan.steps.count > 1 { notes.append("A backup of Miles' own data is taken first.") }
+        var steps = plan.steps.map { Step(systemImage: $0.kind == .clone ? "square.on.square" : "trash", title: $0.path, detail: $0.summary) }
+        steps += plan.reviewedGroupIDs.map { Step(systemImage: "checkmark.circle", title: "Group \($0)", detail: "keep every copy and mark the group reviewed") }
+        self.init(
+            title: sentence.prefix(1).uppercased() + sentence.dropFirst(),
+            steps: steps,
+            skipped: plan.skipped.map { Skip(title: $0.path, reason: $0.reason) } + plan.refused.map { Skip(title: "Group \($0.groupID)", reason: $0.reason) },
+            bytesSaved: plan.bytesFreed,
+            notes: notes,
+            applyTitle: "Apply",
+            destructive: trashed > 0,
+            apply: {
+                let outcome = try await Task.detached { try library.applyDuplicateDecisions(plan, fileSystem: fs) }.value
+                var message = "Applied the decisions"
+                if !outcome.resolvedFileIDs.isEmpty { message += ": \(ChangePreview.count(outcome.resolvedFileIDs.count, "copy", "copies")) done" }
+                message += "."
+                if outcome.tagsMerged > 0 { message += " \(ChangePreview.count(outcome.tagsMerged, "tag", "tags")) merged." }
+                return Result(message: message, failures: outcome.failures.map { "File \($0.fileID): \($0.reason)" },
+                              changedFiles: !outcome.resolvedFileIDs.isEmpty, undoBatch: outcome.batch, actionName: "Resolve Duplicates")
+            })
+    }
+
     /// Chosen files moved to the Trash (ADR 0020).
     init(trash plan: TrashPlan, library: Library, fileSystem fs: FileSystem) {
         var notes = ["The files go to the Trash. Undo puts them back while they are still there."]

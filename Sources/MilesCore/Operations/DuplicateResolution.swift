@@ -111,20 +111,35 @@ extension Library {
             try setDuplicateGroupReviewed(plan.groupID, reviewed: true, now: now)
             return outcome
         }
+        guard !plan.steps.isEmpty else { return outcome }
+        if plan.steps.count > 1 { _ = try backupBeforeBulkOperation(now: now) }   // refuses to go on if the backup fails
+        let batch = UUID().uuidString
+        try runResolution(plan, batch: batch, fileSystem: fs, now: now, into: &outcome)
+        if !outcome.resolvedFileIDs.isEmpty || !outcome.failures.isEmpty { outcome.batch = batch }
+        if outcome.batch != nil, try operations(batch: batch, limit: 1).isEmpty { outcome.batch = nil }
+        try refreshDuplicateGroups()
+        // Clones leave the paths (and so the group) in place; a fully resolved group is reviewed.
+        if plan.action == .clone, outcome.failures.isEmpty, !outcome.resolvedFileIDs.isEmpty {
+            try setDuplicateGroupReviewed(plan.groupID, reviewed: true, now: now)
+        }
+        return outcome
+    }
+
+    /// The journaled part of applying one group's plan, inside a batch the caller owns. The kept copy is verified
+    /// first, and if that fails nothing in this group is touched (the error is thrown). Takes no backup and does not
+    /// refresh the groups: the caller does both once.
+    func runResolution(_ plan: ResolutionPlan, batch: String, fileSystem fs: FileSystem, now: Date,
+                       into outcome: inout ResolutionOutcome) throws {
         guard let keep = plan.keepFileID, let group = try duplicateGroup(id: plan.groupID),
               group.members.contains(where: { $0.id == keep }) else {
             throw OperationError.refused("the group changed since the preview; preview it again")
         }
-        guard !plan.steps.isEmpty else { return outcome }
         // The extras are only expendable while the kept copy is intact: it is read again before any of them goes.
         try verifyKeptCopy(id: keep, check: .content, fileSystem: fs)
         // A plan may be stale: only copies that are still in the group are touched, and never the kept one.
         let members = Set(group.members.map(\.id))
         let steps = plan.steps.filter { $0.fileID != keep && members.contains($0.fileID) }
         for stale in plan.steps where !steps.contains(stale) { outcome.failures.append((stale.fileID, "no longer in the group")) }
-
-        if steps.count > 1 { _ = try backupBeforeBulkOperation(now: now) }   // refuses to go on if the backup fails
-        let batch = UUID().uuidString
         for step in steps {
             do {
                 let trash = try performTrash(fileID: step.fileID, batch: batch, fileSystem: fs, now: now)
@@ -138,14 +153,6 @@ extension Library {
                 outcome.failures.append((step.fileID, error.localizedDescription))
             }
         }
-        if !outcome.resolvedFileIDs.isEmpty || !outcome.failures.isEmpty { outcome.batch = batch }
-        if outcome.batch != nil, try operations(batch: batch, limit: 1).isEmpty { outcome.batch = nil }
-        try refreshDuplicateGroups()
-        // Clones leave the paths (and so the group) in place; a fully resolved group is reviewed.
-        if plan.action == .clone, outcome.failures.isEmpty, !outcome.resolvedFileIDs.isEmpty {
-            try setDuplicateGroupReviewed(plan.groupID, reviewed: true, now: now)
-        }
-        return outcome
     }
 
     // MARK: Tag merge

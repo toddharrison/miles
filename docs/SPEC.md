@@ -257,13 +257,13 @@ You said the GUI is awkward, and named repeated confirmations and working throug
 
 | ID | Proposal |
 |---|---|
-| UI-6 | **Agreed to try, 2026-11-25.** **Decide first, apply once.** Decisions are held until you apply them or leave the view (which warns if some are pending), not saved between launches. Going through groups only records your decisions. Nothing on disk changes, so each decision is one key and moves on to the next group. "Apply 47 decisions…" then shows one preview and runs one batch. This fits ADR 0007 as written (you choose "per group or per batch", and every resolution is previewed), so it needs no ADR, and the per-group sheet disappears. |
-| UI-7 | **Exact copies and similar images are separate lists**, because they are different jobs. Each shows its total: groups, files, space to reclaim. |
-| UI-8 | **Exact copies are decided by location, not by looking.** A group is a short table of its copies (folder, name, dates, tags), and you mark the one to keep with a click or the keys 1 to 9. Groups sort by space wasted. |
-| UI-9 | **Exact copies by folder.** Miles groups them by the folders involved: "`Pictures/2019` and `Backup/Pictures/2019` share 1,204 identical files, 8.2 GB". You choose the side to keep and the action once for all of them. Miles still never chooses. |
-| UI-10 | **Similar images side by side** at full size, zoom and pan locked together, with a line of what differs: dimensions, file size, format, date, tags. Space flips between the two in place, which shows small differences better than side by side does. A group of more than two gets a filmstrip. |
-| UI-11 | **Keys for similar images:** ← keep left, → keep right, ↓ keep both (not duplicates), ↑ back one group, Space flip, ⌘Z take back the last decision. |
-| UI-12 | **Merge tags is on by default** and stated in the preview. Losing tags silently is what ADR 0008 guards against, and today the switch starts off. |
+| UI-6 | *Done 2026-11-30.* **Agreed to try, 2026-11-25.** **Decide first, apply once.** Decisions are held until you apply them or leave the view (which warns if some are pending), not saved between launches. Going through groups only records your decisions. Nothing on disk changes, so each decision is one key and moves on to the next group. "Apply 47 decisions…" then shows one preview and runs one batch. This fits ADR 0007 as written (you choose "per group or per batch", and every resolution is previewed), so it needs no ADR, and the per-group sheet disappears. |
+| UI-7 | *Done 2026-11-30.* **Exact copies and similar images are separate lists**, because they are different jobs. Each shows its total: groups, files, space to reclaim. |
+| UI-8 | *Done 2026-11-30.* **Exact copies are decided by location, not by looking.** A group is a short table of its copies (folder, name, dates, tags), and you mark the one to keep with a click or the keys 1 to 9. Groups sort by space wasted. |
+| UI-9 | *Done 2026-11-30.* **Exact copies by folder.** Miles groups them by the folders involved: "`Pictures/2019` and `Backup/Pictures/2019` share 1,204 identical files, 8.2 GB". You choose the side to keep and the action once for all of them. Miles still never chooses. |
+| UI-10 | *Done 2026-11-30.* **Similar images side by side** at full size, zoom and pan locked together, with a line of what differs: dimensions, file size, format, date, tags. Space flips between the two in place, which shows small differences better than side by side does. A group of more than two gets a filmstrip. |
+| UI-11 | *Done 2026-11-30.* **Keys for similar images:** ← keep left, → keep right, ↓ keep both (not duplicates), ↑ back one group, Space flip, ⌘Z take back the last decision. |
+| UI-12 | *Done 2026-11-30.* **Merge tags is on by default** and stated in the preview. Losing tags silently is what ADR 0008 guards against, and today the switch starts off. |
 
 ### 5.4 Window layout
 
@@ -331,7 +331,7 @@ Each step is shippable on its own. The order puts correctness of what already ex
 
 1. ~~**Wire up live indexing** (IDX-5) and **access detection** (IDX-15, was P-1)~~, done 2026-11-30.
 2. ~~**Scan defaults** (IDX-12, IDX-13) and marked folders (IDX-14)~~, done 2026-11-30 (ADR 0022).
-3. **Confirmations and duplicates** (UI-1 to UI-12). Confirmations (UI-1 to UI-5, ADR 0023) done 2026-11-30; duplicates (UI-6 to UI-12) next.
+3. ~~**Confirmations and duplicates** (UI-1 to UI-12)~~, done 2026-11-30 (ADR 0023).
 4. **Main-window layout and Settings** (UI-13 to UI-18), which carries the CLI-only items into the app: per-root settings, rules and aliases, backup and restore, AI availability, registering an existing library (LIB-7).
 5. **Core gaps**: `created:` (IDX-9), video and document thumbnails (VIEW-3), tags from document content (AUT-13, ADR first), other libraries' folders (IDX-8).
 6. **Review by tag** (UI-19, UI-20) and **tag maintenance** (P-2, if accepted).
@@ -345,4 +345,4 @@ Fixed on 2026-11-30, with the spec's acceptance: the README's indexing line (now
 Still open:
 
 - **ADR 0021** is implemented and still *proposed* (Q8).
-- **The duplicates list** tells you similar images cannot be trashed, which ADR 0020 changed (5.1, point 7). Fixed by the duplicates rework (UI-7).
+- ~~**The duplicates list** told you similar images cannot be trashed~~ (5.1, point 7). Fixed by the duplicates rework, 2026-11-30.
